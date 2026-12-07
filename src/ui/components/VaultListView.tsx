@@ -1,0 +1,370 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  Copy,
+  Eye,
+  EyeOff,
+  Globe,
+  Pencil,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import type { CredentialSummary, ExtensionSettings } from '../../shared/types.js';
+import { callRpc, copySecretWithAutoClear } from '../rpc-client.js';
+import { CredentialModal, type CredentialDraft } from './CredentialModal.js';
+
+interface Props {
+  credentials: CredentialSummary[];
+  activeOrigin?: string;
+  activeTabUrl?: string;
+  settings: ExtensionSettings;
+  externalDraftPassword?: string | null;
+  onConsumeExternalDraft?: () => void;
+  onRefresh: () => Promise<void>;
+  onToast: (msg: string) => void;
+}
+
+export function VaultListView({
+  credentials,
+  activeOrigin,
+  activeTabUrl,
+  settings,
+  externalDraftPassword,
+  onConsumeExternalDraft,
+  onRefresh,
+  onToast,
+}: Props) {
+  const [query, setQuery] = useState('');
+  const [revealedMap, setRevealedMap] = useState<Record<string, string>>({});
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [editingDraft, setEditingDraft] = useState<CredentialDraft | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const revealTimers = useRef<Record<string, number>>({});
+
+  const buildNewDraft = useCallback(
+    (initialPassword = ''): CredentialDraft => {
+      let defaultPortal = '';
+      let defaultOrigin = '';
+      if (activeTabUrl && activeTabUrl.startsWith('http')) {
+        try {
+          const u = new URL(activeTabUrl);
+          defaultPortal = u.hostname.replace(/^www\./, '');
+          defaultOrigin = u.origin;
+        } catch {
+          defaultPortal = '';
+        }
+      }
+      return {
+        portalName: defaultPortal,
+        origin: defaultOrigin,
+        loginUrl: activeTabUrl?.startsWith('http') ? activeTabUrl : '',
+        username: '',
+        password: initialPassword,
+        autoFillPreferred: true,
+      };
+    },
+    [activeTabUrl],
+  );
+
+  useEffect(() => {
+    if (externalDraftPassword) {
+      setEditingDraft(buildNewDraft(externalDraftPassword));
+      onConsumeExternalDraft?.();
+    }
+  }, [externalDraftPassword, buildNewDraft, onConsumeExternalDraft]);
+
+  useEffect(() => {
+    return () => {
+      Object.values(revealTimers.current).forEach((t) => window.clearTimeout(t));
+    };
+  }, []);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return credentials;
+    return credentials.filter(
+      (c) =>
+        c.portalName.toLowerCase().includes(q) ||
+        c.origin.toLowerCase().includes(q) ||
+        c.username.toLowerCase().includes(q),
+    );
+  }, [credentials, query]);
+
+  async function toggleReveal(id: string) {
+    if (revealedMap[id]) {
+      if (revealTimers.current[id]) {
+        window.clearTimeout(revealTimers.current[id]);
+        delete revealTimers.current[id];
+      }
+      setRevealedMap((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      return;
+    }
+
+    try {
+      const res = await callRpc<{
+        ok: true;
+        revealed: { id: string; username: string; password: string };
+      }>({
+        type: 'CREDENTIAL_REVEAL',
+        id,
+      });
+
+      setRevealedMap((prev) => ({ ...prev, [id]: res.revealed.password }));
+
+      const timeoutMs = Math.max(5, settings.revealTimeoutSeconds) * 1000;
+      revealTimers.current[id] = window.setTimeout(() => {
+        setRevealedMap((prev) => {
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+      }, timeoutMs);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Error descifrando credencial');
+    }
+  }
+
+  async function copyPassword(id: string) {
+    try {
+      let secret = revealedMap[id];
+      if (!secret) {
+        const res = await callRpc<{
+          ok: true;
+          revealed: { id: string; username: string; password: string };
+        }>({
+          type: 'CREDENTIAL_REVEAL',
+          id,
+        });
+        secret = res.revealed.password;
+      }
+      const toastMsg = await copySecretWithAutoClear(secret, settings.clipboardClearSeconds);
+      setCopiedId(id);
+      onToast(toastMsg);
+      window.setTimeout(() => {
+        setCopiedId((curr) => (curr === id ? null : curr));
+      }, 2000);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'No se pudo copiar al portapapeles');
+    }
+  }
+
+  async function openEdit(item: CredentialSummary) {
+    try {
+      const res = await callRpc<{
+        ok: true;
+        revealed: { id: string; username: string; password: string; notes?: string };
+      }>({
+        type: 'CREDENTIAL_REVEAL',
+        id: item.id,
+      });
+      setEditingDraft({
+        id: item.id,
+        portalName: item.portalName,
+        origin: item.origin,
+        loginUrl: item.loginUrl,
+        username: res.revealed.username,
+        password: res.revealed.password,
+        notes: res.revealed.notes,
+        autoFillPreferred: item.autoFillPreferred,
+      });
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Error abriendo credencial');
+    }
+  }
+
+  async function handleDelete(id: string) {
+    try {
+      await callRpc({ type: 'CREDENTIAL_DELETE', id });
+      setConfirmDeleteId(null);
+      await onRefresh();
+      onToast('Portal eliminado y bóveda re-firmada con ML-DSA-87');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Error eliminando portal');
+    }
+  }
+
+  async function handleFillTab(id: string) {
+    try {
+      await callRpc({ type: 'POPUP_FILL_ACTIVE_TAB', id });
+      onToast('Credencial inyectada en el portal activo');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'No se encontró formulario activo');
+    }
+  }
+
+  function openNewForActiveTab() {
+    setEditingDraft(buildNewDraft());
+  }
+
+  const isCompact = settings.density === 'compact';
+
+  return (
+    <div className="flex flex-col h-full">
+      <div className="p-3 border-b border-[var(--border-subtle)] flex items-center gap-2">
+        <div className="relative flex-1">
+          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-secondary)]" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Buscar portal o usuario..."
+            className="w-full pl-8 pr-3 py-1.5 rounded-lg text-xs bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:outline-none focus:border-[var(--accent-primary)]"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={openNewForActiveTab}
+          className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-solid)] text-white flex items-center gap-1 hover:opacity-95 shrink-0 cursor-pointer"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          Nuevo
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto p-3 space-y-2">
+        {filtered.length === 0 ? (
+          <div className="rounded-xl p-6 text-center border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)] mt-4">
+            <Globe className="w-7 h-7 mx-auto mb-2 text-[var(--accent-primary)] opacity-80" />
+            <p className="text-xs font-medium text-[var(--text-primary)]">
+              {credentials.length === 0 ? 'Tu bóveda poscuántica está vacía' : 'Sin resultados para tu búsqueda'}
+            </p>
+            <p className="text-[11px] text-[var(--text-secondary)] mt-1">
+              Guarda tu primer portal y protégelo con encapsulamiento ML-KEM-1024.
+            </p>
+          </div>
+        ) : (
+          filtered.map((item) => {
+            const isRevealed = Boolean(revealedMap[item.id]);
+            const isCopied = copiedId === item.id;
+            const matchesActiveTab = Boolean(activeOrigin && item.origin === activeOrigin);
+
+            return (
+              <div
+                key={item.id}
+                className={`rounded-xl border transition bg-[var(--bg-surface)] ${
+                  matchesActiveTab
+                    ? 'border-[var(--accent-primary)]/60'
+                    : 'border-[var(--border-subtle)]'
+                } ${isCompact ? 'p-2.5' : 'p-3'}`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-display text-xs font-bold truncate text-[var(--text-primary)]">
+                        {item.portalName}
+                      </span>
+                      {matchesActiveTab && (
+                        <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-sky-500/15 text-[var(--accent-primary)]">
+                          PORTAL ACTIVO
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-secondary)] truncate">
+                      {item.username} · <span className="opacity-75">{item.origin}</span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    {matchesActiveTab && (
+                      <button
+                        type="button"
+                        onClick={() => handleFillTab(item.id)}
+                        title="Autocompletar en pestaña actual"
+                        className="p-1.5 rounded-lg text-[var(--accent-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openEdit(item)}
+                      title="Editar portal"
+                      className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    {confirmDeleteId === item.id ? (
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(item.id)}
+                        className="px-2 py-1 rounded-md text-[10px] font-semibold bg-rose-600 text-white cursor-pointer"
+                      >
+                        Confirmar
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(item.id)}
+                        title="Eliminar portal"
+                        className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-rose-400 hover:bg-[var(--bg-elevated)] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Fila de clave con asteriscos ***, botón de ojo al lado y botón de copiar al lado */}
+                <div className="mt-2 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--bg-base)] border border-[var(--border-subtle)]">
+                  <span
+                    className={`font-mono-secure text-xs truncate select-all ${
+                      isRevealed ? 'text-[var(--accent-primary)]' : 'text-[var(--text-secondary)] tracking-widest'
+                    }`}
+                  >
+                    {isRevealed ? revealedMap[item.id] : item.maskedPassword}
+                  </span>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => toggleReveal(item.id)}
+                      aria-label={isRevealed ? 'Ocultar clave' : 'Mostrar clave'}
+                      title={isRevealed ? 'Ocultar clave' : 'Mostrar clave'}
+                      className="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                    >
+                      {isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => copyPassword(item.id)}
+                      aria-label="Copiar clave al portapapeles"
+                      title="Copiar clave al portapapeles"
+                      className={`p-1.5 rounded-md transition cursor-pointer ${
+                        isCopied
+                          ? 'text-[var(--status-verified)] bg-emerald-500/10'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+                      }`}
+                    >
+                      {isCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {editingDraft && (
+        <CredentialModal
+          initial={editingDraft}
+          clipboardClearSeconds={settings.clipboardClearSeconds}
+          onClose={() => setEditingDraft(null)}
+          onSaved={async () => {
+            setEditingDraft(null);
+            await onRefresh();
+            onToast('Portal cifrado con ML-KEM-1024 + AES-256-GCM');
+          }}
+          onToast={onToast}
+        />
+      )}
+    </div>
+  );
+}

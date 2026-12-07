@@ -1,0 +1,274 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Dices,
+  KeyRound,
+  Lock,
+  Maximize2,
+  Settings,
+  ShieldCheck,
+} from 'lucide-react';
+import type { CredentialSummary, VaultStatusResponse } from '../shared/types.js';
+import { OnboardingView } from './components/OnboardingView.js';
+import { PasswordGeneratorView } from './components/PasswordGeneratorView.js';
+import { SettingsView } from './components/SettingsView.js';
+import { UnlockView } from './components/UnlockView.js';
+import { VaultListView } from './components/VaultListView.js';
+import { isExtensionOptionsPage, isRestoreViewRequested } from './backup-io.js';
+import {
+  callRpc,
+  getActiveTabUrl,
+  registerClipboardClearListener,
+} from './rpc-client.js';
+
+type ActiveTab = 'vault' | 'generator' | 'settings';
+
+export function App() {
+  const restoreView = isRestoreViewRequested();
+  const [status, setStatus] = useState<VaultStatusResponse | null>(null);
+  const [credentials, setCredentials] = useState<CredentialSummary[]>([]);
+  const [activeOrigin, setActiveOrigin] = useState<string | undefined>();
+  const [activeTabUrl, setActiveTabUrl] = useState<string | undefined>();
+  const [tab, setTab] = useState<ActiveTab>(restoreView ? 'settings' : 'vault');
+  const [pendingGeneratedPassword, setPendingGeneratedPassword] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((curr) => (curr === msg ? null : curr));
+    }, 2800);
+  }, []);
+
+  const refreshAll = useCallback(async () => {
+    const statusRes = await callRpc<{ ok: true; status: VaultStatusResponse }>({
+      type: 'VAULT_STATUS',
+    });
+    setStatus(statusRes.status);
+
+    if (statusRes.status.unlocked) {
+      const url = await getActiveTabUrl();
+      setActiveTabUrl(url);
+      const listRes = await callRpc<{
+        ok: true;
+        credentials: CredentialSummary[];
+        activeOrigin?: string;
+      }>({
+        type: 'CREDENTIALS_LIST_MASKED',
+        tabUrl: url,
+      });
+      setCredentials(listRes.credentials);
+      setActiveOrigin(listRes.activeOrigin);
+    } else {
+      setCredentials([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshAll().catch(() => {});
+    const unregisterClipboard = registerClipboardClearListener();
+
+    const handleStorageChange = (
+      changes: Record<string, chrome.storage.StorageChange>,
+      areaName: string,
+    ) => {
+      if (
+        (areaName === 'session' && 'aegis_session_keys_v1' in changes) ||
+        (areaName === 'local' &&
+          ('aegis_vault_v1' in changes ||
+            'aegis_settings_v1' in changes ||
+            'aegis_lockout_v1' in changes))
+      ) {
+        refreshAll().catch(() => {});
+      }
+    };
+
+    chrome.storage?.onChanged?.addListener(handleStorageChange);
+    return () => {
+      unregisterClipboard();
+      chrome.storage?.onChanged?.removeListener(handleStorageChange);
+    };
+  }, [refreshAll]);
+
+  useEffect(() => {
+    const mode = status?.settings.theme ?? 'dark';
+    const resolved =
+      mode === 'system'
+        ? window.matchMedia('(prefers-color-scheme: light)').matches
+          ? 'light'
+          : 'dark'
+        : mode;
+    document.documentElement.setAttribute('data-theme', resolved);
+  }, [status?.settings.theme]);
+
+  async function handleLock() {
+    const res = await callRpc<{ ok: true; status: VaultStatusResponse }>({
+      type: 'VAULT_LOCK',
+    });
+    setStatus(res.status);
+    setCredentials([]);
+    setTab('vault');
+  }
+
+  if (!status) {
+    return (
+      <div className="h-screen flex items-center justify-center text-xs text-[var(--text-secondary)]">
+        Iniciando motor criptográfico CNSA 2.0…
+      </div>
+    );
+  }
+
+  if (!status.initialized) {
+    return (
+      <div className="h-screen bg-[var(--bg-base)]">
+        <OnboardingView
+          initialImportMode={restoreView}
+          onComplete={(next) => {
+            setStatus(next);
+            refreshAll().catch(() => {});
+          }}
+        />
+      </div>
+    );
+  }
+
+  if (!status.unlocked) {
+    return (
+      <div className="h-screen bg-[var(--bg-base)]">
+        <UnlockView
+          status={status}
+          initialShowRestore={restoreView}
+          onUnlocked={(next) => {
+            setStatus(next);
+            refreshAll().catch(() => {});
+          }}
+        />
+      </div>
+    );
+  }
+
+  const isOptionsPage = isExtensionOptionsPage();
+
+  return (
+    <div className="h-screen flex flex-col bg-[var(--bg-base)] text-[var(--text-primary)]">
+      {/* Barra superior con sello CNSA 2.0 */}
+      <header className="px-3.5 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <div className="w-7 h-7 rounded-lg flex items-center justify-center bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--accent-primary)]">
+            <ShieldCheck className="w-4 h-4" />
+          </div>
+          <div>
+            <div className="font-display text-xs font-bold leading-tight">Aegis PQC</div>
+            <div className="text-[10px] font-mono-secure text-[var(--status-verified)] leading-tight">
+              CNSA 2.0 · {status.settings.autoFillEnabled ? 'MODO AUTO ON' : 'MANUAL'}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1">
+          {!isOptionsPage && (
+            <button
+              type="button"
+              onClick={() => chrome.runtime.openOptionsPage()}
+              title="Abrir vista completa"
+              className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleLock}
+            title="Bloquear bóveda ahora"
+            className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-rose-400 hover:bg-[var(--bg-elevated)] cursor-pointer"
+          >
+            <Lock className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </header>
+
+      {/* Navegación principal */}
+      <nav className="px-3 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex gap-1.5">
+        <button
+          type="button"
+          onClick={() => setTab('vault')}
+          className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition cursor-pointer ${
+            tab === 'vault'
+              ? 'bg-[var(--accent-solid)] text-white'
+              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
+          }`}
+        >
+          <KeyRound className="w-3.5 h-3.5 shrink-0" />
+          Portales ({credentials.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('generator')}
+          className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition cursor-pointer ${
+            tab === 'generator'
+              ? 'bg-[var(--accent-solid)] text-white'
+              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
+          }`}
+        >
+          <Dices className="w-3.5 h-3.5 shrink-0" />
+          Generador
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('settings')}
+          className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition cursor-pointer ${
+            tab === 'settings'
+              ? 'bg-[var(--accent-solid)] text-white'
+              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
+          }`}
+        >
+          <Settings className="w-3.5 h-3.5 shrink-0" />
+          Configuración
+        </button>
+      </nav>
+
+      {/* Contenido */}
+      <main className={`flex-1 overflow-hidden ${isOptionsPage ? 'max-w-2xl w-full mx-auto' : ''}`}>
+        {tab === 'vault' ? (
+          <VaultListView
+            credentials={credentials}
+            activeOrigin={activeOrigin}
+            activeTabUrl={activeTabUrl}
+            settings={status.settings}
+            externalDraftPassword={pendingGeneratedPassword}
+            onConsumeExternalDraft={() => setPendingGeneratedPassword(null)}
+            onRefresh={refreshAll}
+            onToast={showToast}
+          />
+        ) : tab === 'generator' ? (
+          <PasswordGeneratorView
+            clipboardClearSeconds={status.settings.clipboardClearSeconds}
+            onSaveAsCredential={(generatedPassword) => {
+              setPendingGeneratedPassword(generatedPassword);
+              setTab('vault');
+            }}
+            onToast={showToast}
+          />
+        ) : (
+          <SettingsView
+            status={status}
+            initialHighlightRestore={restoreView}
+            onSettingsChanged={(nextSettings) =>
+              setStatus((prev) => (prev ? { ...prev, settings: nextSettings } : prev))
+            }
+            onStatusUpdated={(nextStatus) => {
+              setStatus(nextStatus);
+              refreshAll().catch(() => {});
+            }}
+            onToast={showToast}
+          />
+        )}
+      </main>
+
+      {toast && (
+        <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-50 px-3 py-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--accent-primary)]/60 text-[11px] font-medium shadow-lg whitespace-nowrap">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,47 @@
+{
+  "manifest_version": 3,
+  "name": "Aegis PQC — Bóveda Poscuántica CNSA 2.0",
+  "short_name": "Aegis PQC",
+  "version": "1.0.0",
+  "description": "Gestor y autocompletado de contraseñas zero-knowledge con criptografía poscuántica NSA CNSA 2.0 (ML-KEM-1024, ML-DSA-87, AES-256-GCM, SHA-384/512).",
+  "permissions": [
+    "storage",
+    "alarms",
+    "idle",
+    "activeTab",
+    "tabs",
+    "clipboardWrite"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Aegis PQC — Bóveda Poscuántica",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "options_page": "options.html",
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'none';"
+  }
+}

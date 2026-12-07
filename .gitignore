@@ -1,0 +1,18 @@
+# Dependencias y build
+node_modules/
+dist/
+coverage/
+.vite/
+
+# Empaquetado y llaves privadas de extensión Chrome
+*.pem
+*.crx
+
+# Respaldos locales de bóveda y entorno
+*.pqc-vault
+.env
+.env.*
+
+# Archivos del sistema / IDE
+.DS_Store
+*.log

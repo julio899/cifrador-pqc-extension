@@ -1,0 +1,67 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/plus-jakarta-sans";
+@import "@fontsource-variable/jetbrains-mono";
+
+:root,
+[data-theme="dark"] {
+  --bg-base: #0c1017;
+  --bg-surface: #141b26;
+  --bg-elevated: #1b2433;
+  --border-subtle: #232f42;
+  --text-primary: #eef2f8;
+  --text-secondary: #8998ae;
+  --accent-primary: #38bdf8;
+  --accent-solid: #0284c7;
+  --status-verified: #10b981;
+  --status-danger: #f43f5e;
+  --status-warn: #f59e0b;
+}
+
+[data-theme="light"] {
+  --bg-base: #f4f6fa;
+  --bg-surface: #ffffff;
+  --bg-elevated: #eef2f7;
+  --border-subtle: #d6dfec;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --accent-primary: #0284c7;
+  --accent-solid: #0369a1;
+  --status-verified: #059669;
+  --status-danger: #e11d48;
+  --status-warn: #d97706;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg-base);
+  color: var(--text-primary);
+  font-family: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-display {
+  font-family: "Plus Jakarta Sans Variable", "Inter Variable", sans-serif;
+}
+
+.font-mono-secure {
+  font-family: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, monospace;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-subtle);
+  border-radius: 9999px;
+}

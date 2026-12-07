@@ -1,0 +1,135 @@
+import type { RpcRequest, RpcResponse } from '../shared/protocol.js';
+import {
+  findAssociatedUsernameInput,
+  findPasswordInputs,
+  isVisibleForAutofill,
+} from './detector.js';
+import { fillInputElement } from './filler.js';
+import { AegisShadowOverlay } from './overlay.js';
+
+const instrumentedInputs = new WeakSet<HTMLInputElement>();
+const autoFilledInputs = new WeakSet<HTMLInputElement>();
+let overlay: AegisShadowOverlay | null = null;
+
+function getOverlay(): AegisShadowOverlay {
+  if (!overlay) {
+    overlay = new AegisShadowOverlay();
+  }
+  return overlay;
+}
+
+async function sendRpc(message: RpcRequest): Promise<RpcResponse> {
+  return chrome.runtime.sendMessage(message) as Promise<RpcResponse>;
+}
+
+async function performFill(passwordInput: HTMLInputElement, accountId?: string): Promise<void> {
+  if (!isVisibleForAutofill(passwordInput)) {
+    return;
+  }
+  const res = await sendRpc({ type: 'CONTENT_REQUEST_FILL', id: accountId });
+  if (!res.ok || !('filled' in res)) {
+    return;
+  }
+  const usernameInput = findAssociatedUsernameInput(passwordInput);
+  if (usernameInput) {
+    fillInputElement(usernameInput, res.filled.username);
+  }
+  fillInputElement(passwordInput, res.filled.password);
+  getOverlay().showToast(`Completado · ${res.filled.portalName} (CNSA 2.0)`);
+}
+
+async function instrumentPasswordField(passwordInput: HTMLInputElement): Promise<void> {
+  if (instrumentedInputs.has(passwordInput)) return;
+  instrumentedInputs.add(passwordInput);
+
+  const queryRes = await sendRpc({ type: 'CONTENT_QUERY_PORTAL' });
+  if (!queryRes.ok || !('portalState' in queryRes)) return;
+  const state = queryRes.portalState;
+
+  const ui = getOverlay();
+  ui.attachBadgeToInput(passwordInput, async () => {
+    const latest = await sendRpc({ type: 'CONTENT_QUERY_PORTAL' });
+    if (!latest.ok || !('portalState' in latest)) return;
+    ui.showAccountSelector(
+      passwordInput,
+      latest.portalState.unlocked,
+      latest.portalState.accounts,
+      async (accountId) => {
+        await performFill(passwordInput, accountId);
+      },
+    );
+  });
+
+  // Ejecución automática segura cuando Modo Auto está activo y el campo es legítimo
+  if (
+    state.autoFillAllowed &&
+    !autoFilledInputs.has(passwordInput) &&
+    isVisibleForAutofill(passwordInput) &&
+    !passwordInput.value
+  ) {
+    autoFilledInputs.add(passwordInput);
+    await performFill(passwordInput);
+  }
+
+  // Oferta de guardado al enviar formulario nuevo
+  const form = passwordInput.form;
+  if (form && !form.dataset.aegisHooked) {
+    form.dataset.aegisHooked = '1';
+    form.addEventListener('submit', async () => {
+      const password = passwordInput.value;
+      if (!password) return;
+      const usernameInput = findAssociatedUsernameInput(passwordInput);
+      const username = usernameInput?.value?.trim() || '';
+      const latest = await sendRpc({ type: 'CONTENT_QUERY_PORTAL' });
+      if (!latest.ok || !('portalState' in latest)) return;
+      const ps = latest.portalState;
+      if (!ps.unlocked || !ps.promptSaveCredentials) return;
+
+      const alreadyStored = ps.accounts.some((acc) => acc.username === username);
+      if (!alreadyStored) {
+        ui.showSaveOfferBanner(username, ps.origin, async () => {
+          const saveRes = await sendRpc({
+            type: 'CONTENT_OFFER_SAVE',
+            username,
+            password,
+            portalName: document.title || undefined,
+          });
+          if (!saveRes.ok) {
+            throw new Error(saveRes.error || 'No se pudo guardar la credencial');
+          }
+        });
+      }
+    });
+  }
+}
+
+async function scanDocument(): Promise<void> {
+  const inputs = findPasswordInputs(document);
+  for (const input of inputs) {
+    await instrumentPasswordField(input);
+  }
+}
+
+chrome.runtime.onMessage.addListener((msg: { type?: string; username?: string; password?: string; portalName?: string }) => {
+  if (msg?.type === 'AEGIS_INJECT_FROM_POPUP' && typeof msg.password === 'string') {
+    const visiblePwd = findPasswordInputs(document).find((el) => isVisibleForAutofill(el));
+    if (visiblePwd) {
+      const userEl = findAssociatedUsernameInput(visiblePwd);
+      if (userEl && msg.username) {
+        fillInputElement(userEl, msg.username);
+      }
+      fillInputElement(visiblePwd, msg.password);
+      getOverlay().showToast(`Completado · ${msg.portalName ?? 'Portal'}`);
+    }
+  }
+});
+
+scanDocument().catch(() => {});
+
+const observer = new MutationObserver(() => {
+  scanDocument().catch(() => {});
+});
+observer.observe(document.documentElement, {
+  childList: true,
+  subtree: true,
+});
