@@ -73,6 +73,79 @@ export interface EncryptedVaultEntry {
   encryptedPayload: EncryptedBlob;
 }
 
+export type NoteCategory = 'general' | 'seed' | 'apikey' | 'signed-message' | 'personal';
+
+export interface EncryptedNoteEntry {
+  id: string;
+  title: string;
+  category: NoteCategory;
+  pinned: boolean;
+  createdAt: number;
+  updatedAt: number;
+  /** Cifrado KEM de ML-KEM-1024 (1568 bytes base64) */
+  kemCiphertext: string;
+  /** Salt único de entrada para HKDF-SHA-384 (32 bytes base64) */
+  entrySalt: string;
+  /** Payload AES-256-GCM (content, firma ML-DSA-87 y digest SHA-384) ligado por AAD a id+title */
+  encryptedPayload: EncryptedBlob;
+}
+
+export interface NoteSummary {
+  id: string;
+  title: string;
+  category: NoteCategory;
+  pinned: boolean;
+  createdAt: number;
+  updatedAt: number;
+  /** Máscara fija visual, nunca expone contenido ni longitud real */
+  maskedContent: string;
+}
+
+export interface SignedMessagePayload {
+  domain: 'AEGIS-PQC-SIGNED-NOTE-V1';
+  title: string;
+  content: string;
+  signedAt: number;
+  signerDsaFingerprintSha384: string;
+}
+
+export interface SignedMessageEnvelope {
+  format: 'AEGIS-PQC-CNSA2-SIGNED-MESSAGE';
+  version: 1;
+  suite: 'NSA-CNSA-2.0';
+  algorithm: 'ML-DSA-87-SHA512';
+  payload: SignedMessagePayload;
+  contentSha384: string;
+  mlDsa87Pk: string;
+  signatureMlDsa87: string;
+}
+
+export interface RevealedNote {
+  id: string;
+  title: string;
+  category: NoteCategory;
+  pinned: boolean;
+  content: string;
+  createdAt: number;
+  updatedAt: number;
+  signedAt: number;
+  contentSha384: string;
+  signerDsaFingerprintSha384: string;
+  signatureValid: boolean;
+  signedEnvelope: SignedMessageEnvelope;
+}
+
+export interface SignedMessageVerificationResult {
+  valid: boolean;
+  trustedOwnVault: boolean;
+  title?: string;
+  content?: string;
+  signedAt?: number;
+  contentSha384?: string;
+  signerDsaFingerprintSha384?: string;
+  error?: string;
+}
+
 export interface VaultHeader {
   version: 1;
   suite: 'NSA-CNSA-2.0';
@@ -101,7 +174,8 @@ export interface VaultHeader {
 export interface StoredVault {
   header: VaultHeader;
   entries: EncryptedVaultEntry[];
-  /** Firma ML-DSA-87 sobre SHA-512(canonical(header sin firma) + entries + monotonicCounter) */
+  notes?: EncryptedNoteEntry[];
+  /** Firma ML-DSA-87 sobre SHA-512(canonical(header sin firma) + entries + notes?) */
   signatureMlDsa87: string;
 }
 
@@ -121,6 +195,7 @@ export interface VaultStatusResponse {
   lockedUntil?: number;
   failedAttempts: number;
   entryCount: number;
+  noteCount: number;
   settings: ExtensionSettings;
   cryptoAudit?: {
     suite: 'NSA-CNSA-2.0';

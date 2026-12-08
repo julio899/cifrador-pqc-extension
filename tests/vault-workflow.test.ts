@@ -565,4 +565,119 @@ describe('Flujos End-to-End de Bóveda, Bloqueo/Desbloqueo y Respaldo', () => {
       expect(revealed.revealed.password).toBe('ProdSecret#Value99');
     }
   });
+
+  it('gestiona notas cifradas, firma/verificación ML-DSA-87, rotación y respaldo .pqc-vault', async () => {
+    const handleRpc = createRpcHandler({ kdfParams: FAST_KDF });
+    const master = 'Notas-Workflow-Master-2026!';
+    const rotatedMaster = 'Notas-Workflow-Rotated-2027!';
+
+    await handleRpc({ type: 'VAULT_INITIALIZE', masterPassword: master }, extensionSender());
+
+    const first = await handleRpc(
+      {
+        type: 'NOTE_SAVE',
+        payload: {
+          title: 'Credenciales SSH',
+          content: 'Host bastion.internal\nFingerprint: 0xAA11',
+          category: 'apikey',
+          pinned: false,
+        },
+      },
+      extensionSender(),
+    );
+    expect(first.ok).toBe(true);
+    if (!first.ok || !('savedId' in first)) throw new Error('Expected savedId');
+
+    const second = await handleRpc(
+      {
+        type: 'NOTE_SAVE',
+        payload: {
+          title: 'Declaración Firmada',
+          content: 'Mensaje secreto firmado con ML-DSA-87',
+          category: 'signed-message',
+          pinned: true,
+        },
+      },
+      extensionSender(),
+    );
+    expect(second.ok).toBe(true);
+    if (!second.ok || !('savedId' in second)) throw new Error('Expected savedId');
+
+    const rawStorage = JSON.stringify(Array.from(env.localStore.entries()));
+    expect(rawStorage).not.toContain('Mensaje secreto firmado con ML-DSA-87');
+    expect(rawStorage).not.toContain('Host bastion.internal');
+
+    const listed = await handleRpc({ type: 'NOTES_LIST_MASKED' }, extensionSender());
+    expect(listed.ok).toBe(true);
+    if (!listed.ok || !('notes' in listed)) throw new Error('Expected notes');
+    expect(listed.notes).toHaveLength(2);
+    expect(listed.notes[0]?.id).toBe(second.savedId);
+    expect(listed.notes[0]?.pinned).toBe(true);
+
+    const revealed = await handleRpc({ type: 'NOTE_REVEAL', id: second.savedId }, extensionSender());
+    expect(revealed.ok).toBe(true);
+    if (!revealed.ok || !('revealedNote' in revealed)) throw new Error('Expected revealedNote');
+    expect(revealed.revealedNote.content).toBe('Mensaje secreto firmado con ML-DSA-87');
+    expect(revealed.revealedNote.signatureValid).toBe(true);
+    expect(rawStorage).not.toContain(revealed.revealedNote.contentSha384);
+
+    const verifyOk = await handleRpc(
+      {
+        type: 'NOTE_VERIFY_MESSAGE',
+        rawInput: JSON.stringify(revealed.revealedNote.signedEnvelope),
+      },
+      extensionSender(),
+    );
+    expect(verifyOk.ok).toBe(true);
+    if (verifyOk.ok && 'verification' in verifyOk) {
+      expect(verifyOk.verification.valid).toBe(true);
+      expect(verifyOk.verification.trustedOwnVault).toBe(true);
+    }
+
+    const pinRes = await handleRpc({ type: 'NOTE_TOGGLE_PIN', id: first.savedId }, extensionSender());
+    expect(pinRes.ok).toBe(true);
+
+    const rotRes = await handleRpc(
+      {
+        type: 'VAULT_ROTATE_MASTER',
+        currentPassword: master,
+        newPassword: rotatedMaster,
+      },
+      extensionSender(),
+    );
+    expect(rotRes.ok).toBe(true);
+
+    const bkpRes = await handleRpc(
+      { type: 'BACKUP_EXPORT', masterPassword: rotatedMaster },
+      extensionSender(),
+    );
+    expect(bkpRes.ok).toBe(true);
+    if (!bkpRes.ok || !('backup' in bkpRes)) throw new Error('Expected backup');
+
+    await env.chromeMock.storage.local.clear();
+    await env.chromeMock.storage.session.clear();
+
+    const restoredRes = await handleRpc(
+      { type: 'BACKUP_IMPORT', backup: bkpRes.backup, masterPassword: rotatedMaster },
+      extensionSender(),
+    );
+    expect(restoredRes.ok).toBe(true);
+    if (restoredRes.ok && 'status' in restoredRes) {
+      expect(restoredRes.status.noteCount).toBe(2);
+    }
+
+    const delRes = await handleRpc({ type: 'NOTE_DELETE', id: first.savedId }, extensionSender());
+    expect(delRes.ok).toBe(true);
+    const listAfterDel = await handleRpc({ type: 'NOTES_LIST_MASKED' }, extensionSender());
+    if (listAfterDel.ok && 'notes' in listAfterDel) {
+      expect(listAfterDel.notes).toHaveLength(1);
+    }
+
+    await handleRpc({ type: 'VAULT_LOCK' }, extensionSender());
+    const lockedReveal = await handleRpc(
+      { type: 'NOTE_REVEAL', id: second.savedId },
+      extensionSender(),
+    );
+    expect(lockedReveal).toEqual({ ok: false, error: 'Bóveda bloqueada' });
+  });
 });

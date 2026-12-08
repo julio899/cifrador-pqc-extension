@@ -41,11 +41,20 @@ export function computePublicKeyFingerprint(mlKemEk: Uint8Array, mlDsaPk: Uint8A
 }
 
 /**
+ * Calcula la huella pública SHA-384 de la llave de firma ML-DSA-87 para verificación externa.
+ */
+export function computeSigningKeyFingerprint(mlDsaPk: Uint8Array): string {
+  const digest = sha384(concatBytes(utf8ToBytes('AEGIS-PQC-DSA87-FP-V1'), mlDsaPk));
+  return bytesToHex(digest);
+}
+
+/**
  * Encapsula una llave simétrica efímera mediante ML-KEM-1024 y la expande con HKDF-SHA-384.
  */
 export function kemEncapsulateEntryKey(
   mlKemEk: Uint8Array,
   entrySalt: Uint8Array,
+  hkdfInfo: string = CNSA2_CONSTANTS.HKDF_INFO_ENTRY_DEK,
 ): { kemCiphertext: Uint8Array; entryKey: Uint8Array } {
   const { cipherText, sharedSecret } = ml_kem1024.encapsulate(mlKemEk);
   try {
@@ -53,7 +62,7 @@ export function kemEncapsulateEntryKey(
       sha384,
       sharedSecret,
       entrySalt,
-      utf8ToBytes(CNSA2_CONSTANTS.HKDF_INFO_ENTRY_DEK),
+      utf8ToBytes(hkdfInfo),
       CNSA2_CONSTANTS.AES_KEY_BYTES,
     );
     return { kemCiphertext: cipherText, entryKey };
@@ -69,6 +78,7 @@ export function kemDecapsulateEntryKey(
   kemCiphertext: Uint8Array,
   mlKemDk: Uint8Array,
   entrySalt: Uint8Array,
+  hkdfInfo: string = CNSA2_CONSTANTS.HKDF_INFO_ENTRY_DEK,
 ): Uint8Array {
   const sharedSecret = ml_kem1024.decapsulate(kemCiphertext, mlKemDk);
   try {
@@ -76,7 +86,7 @@ export function kemDecapsulateEntryKey(
       sha384,
       sharedSecret,
       entrySalt,
-      utf8ToBytes(CNSA2_CONSTANTS.HKDF_INFO_ENTRY_DEK),
+      utf8ToBytes(hkdfInfo),
       CNSA2_CONSTANTS.AES_KEY_BYTES,
     );
   } finally {

@@ -2,7 +2,13 @@ import { CNSA2_CONSTANTS } from '../crypto/constants.js';
 import { canonicalizeOrigin } from '../crypto/encoding.js';
 import type { KdfParams } from '../crypto/kdf.js';
 import {
+  sealSignedNoteEntry,
+  unsealSignedNoteEntry,
+  verifySignedMessageInput,
+} from '../crypto/signed-notes.js';
+import {
   commitVaultEntries,
+  commitVaultNotes,
   createNewVault,
   exportEncryptedBackup,
   importEncryptedBackup,
@@ -17,6 +23,7 @@ import type { PortalMatchAccount, RpcRequest, RpcResponse } from '../shared/prot
 import type {
   CredentialSummary,
   ExtensionSettings,
+  NoteSummary,
   StoredVault,
   UnlockedSessionKeys,
   VaultStatusResponse,
@@ -72,6 +79,7 @@ export async function buildStatusResponse(): Promise<VaultStatusResponse> {
         : undefined,
     failedAttempts: lockout.failedAttempts,
     entryCount: vault?.entries.length ?? 0,
+    noteCount: vault?.notes?.length ?? 0,
     settings,
     cryptoAudit:
       vault && sessionKeys
@@ -346,6 +354,118 @@ export function createRpcHandler(options: RpcHandlerOptions = {}) {
         const nextVault = commitVaultEntries(ctx.vault, ctx.sessionKeys, nextEntries);
         await saveStoredVault(nextVault);
         return { ok: true, deleted: true };
+      }
+
+      case 'NOTES_LIST_MASKED': {
+        assertTrustedExtensionSender(sender);
+        const ctx = await requireUnlockedVault();
+        if (!ctx.ok) return ctx;
+
+        const notes: NoteSummary[] = (ctx.vault.notes ?? [])
+          .map((note) => ({
+            id: note.id,
+            title: note.title,
+            category: note.category,
+            pinned: note.pinned,
+            createdAt: note.createdAt,
+            updatedAt: note.updatedAt,
+            maskedContent: CNSA2_CONSTANTS.MASKED_NOTE_PREVIEW,
+          }))
+          .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt);
+
+        return { ok: true, notes };
+      }
+
+      case 'NOTE_REVEAL': {
+        assertTrustedExtensionSender(sender);
+        const ctx = await requireUnlockedVault();
+        if (!ctx.ok) return ctx;
+
+        const note = (ctx.vault.notes ?? []).find((item) => item.id === message.id);
+        if (!note) {
+          return { ok: false, error: 'Nota cifrada no encontrada' };
+        }
+        const revealedNote = await unsealSignedNoteEntry(ctx.sessionKeys, note);
+        return { ok: true, revealedNote };
+      }
+
+      case 'NOTE_SAVE': {
+        assertTrustedExtensionSender(sender);
+        const ctx = await requireUnlockedVault();
+        if (!ctx.ok) return ctx;
+
+        const title = message.payload.title.replace(/[\r\n]+/g, ' ').trim();
+        const content = message.payload.content.replace(/\r\n/g, '\n');
+        if (!title) {
+          return { ok: false, error: 'El título de la nota es obligatorio' };
+        }
+        if (!content.trim()) {
+          return { ok: false, error: 'El contenido de la nota es obligatorio' };
+        }
+
+        const currentNotes = ctx.vault.notes ?? [];
+        const id = message.payload.id || crypto.randomUUID();
+        const existing = currentNotes.find((n) => n.id === id);
+        const sealed = await sealSignedNoteEntry(ctx.sessionKeys, {
+          id,
+          title,
+          content,
+          category: message.payload.category,
+          pinned: message.payload.pinned,
+          createdAt: existing?.createdAt,
+          updatedAt: Date.now(),
+        });
+
+        const nextNotes = existing
+          ? currentNotes.map((n) => (n.id === id ? sealed : n))
+          : [...currentNotes, sealed];
+
+        const nextVault = commitVaultNotes(ctx.vault, ctx.sessionKeys, nextNotes);
+        await saveStoredVault(nextVault);
+        return { ok: true, savedId: id };
+      }
+
+      case 'NOTE_TOGGLE_PIN': {
+        assertTrustedExtensionSender(sender);
+        const ctx = await requireUnlockedVault();
+        if (!ctx.ok) return ctx;
+
+        const currentNotes = ctx.vault.notes ?? [];
+        const existing = currentNotes.find((n) => n.id === message.id);
+        if (!existing) {
+          return { ok: false, error: 'Nota cifrada no encontrada' };
+        }
+
+        const nextNotes = currentNotes.map((n) =>
+          n.id === message.id ? { ...n, pinned: !n.pinned, updatedAt: Date.now() } : n,
+        );
+        const nextVault = commitVaultNotes(ctx.vault, ctx.sessionKeys, nextNotes);
+        await saveStoredVault(nextVault);
+        return { ok: true, savedId: existing.id };
+      }
+
+      case 'NOTE_DELETE': {
+        assertTrustedExtensionSender(sender);
+        const ctx = await requireUnlockedVault();
+        if (!ctx.ok) return ctx;
+
+        const currentNotes = ctx.vault.notes ?? [];
+        const nextNotes = currentNotes.filter((n) => n.id !== message.id);
+        const nextVault = commitVaultNotes(ctx.vault, ctx.sessionKeys, nextNotes);
+        await saveStoredVault(nextVault);
+        return { ok: true, deleted: true };
+      }
+
+      case 'NOTE_VERIFY_MESSAGE': {
+        assertTrustedExtensionSender(sender);
+        const ctx = await requireUnlockedVault();
+        if (!ctx.ok) return ctx;
+
+        const verification = verifySignedMessageInput(
+          message.rawInput,
+          ctx.vault.header.pqcPublicKeys.mlDsa87Pk,
+        );
+        return { ok: true, verification };
       }
 
       case 'SETTINGS_UPDATE': {

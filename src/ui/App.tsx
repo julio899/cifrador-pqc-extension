@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Dices,
+  FileSignature,
   KeyRound,
   Lock,
   Maximize2,
   Settings,
   ShieldCheck,
 } from 'lucide-react';
-import type { CredentialSummary, VaultStatusResponse } from '../shared/types.js';
+import type { CredentialSummary, NoteSummary, VaultStatusResponse } from '../shared/types.js';
+import { NotesView } from './components/NotesView.js';
 import { OnboardingView } from './components/OnboardingView.js';
 import { PasswordGeneratorView } from './components/PasswordGeneratorView.js';
 import { SettingsView } from './components/SettingsView.js';
@@ -20,12 +22,13 @@ import {
   registerClipboardClearListener,
 } from './rpc-client.js';
 
-type ActiveTab = 'vault' | 'generator' | 'settings';
+type ActiveTab = 'vault' | 'generator' | 'notes' | 'settings';
 
 export function App() {
   const restoreView = isRestoreViewRequested();
   const [status, setStatus] = useState<VaultStatusResponse | null>(null);
   const [credentials, setCredentials] = useState<CredentialSummary[]>([]);
+  const [notes, setNotes] = useState<NoteSummary[]>([]);
   const [activeOrigin, setActiveOrigin] = useState<string | undefined>();
   const [activeTabUrl, setActiveTabUrl] = useState<string | undefined>();
   const [tab, setTab] = useState<ActiveTab>(restoreView ? 'settings' : 'vault');
@@ -48,18 +51,28 @@ export function App() {
     if (statusRes.status.unlocked) {
       const url = await getActiveTabUrl();
       setActiveTabUrl(url);
-      const listRes = await callRpc<{
-        ok: true;
-        credentials: CredentialSummary[];
-        activeOrigin?: string;
-      }>({
-        type: 'CREDENTIALS_LIST_MASKED',
-        tabUrl: url,
-      });
+      const [listRes, notesRes] = await Promise.all([
+        callRpc<{
+          ok: true;
+          credentials: CredentialSummary[];
+          activeOrigin?: string;
+        }>({
+          type: 'CREDENTIALS_LIST_MASKED',
+          tabUrl: url,
+        }),
+        callRpc<{
+          ok: true;
+          notes: NoteSummary[];
+        }>({
+          type: 'NOTES_LIST_MASKED',
+        }),
+      ]);
       setCredentials(listRes.credentials);
       setActiveOrigin(listRes.activeOrigin);
+      setNotes(notesRes.notes);
     } else {
       setCredentials([]);
+      setNotes([]);
     }
   }, []);
 
@@ -106,6 +119,7 @@ export function App() {
     });
     setStatus(res.status);
     setCredentials([]);
+    setNotes([]);
     setTab('vault');
   }
 
@@ -187,11 +201,11 @@ export function App() {
       </header>
 
       {/* Navegación principal */}
-      <nav className="px-3 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex gap-1.5">
+      <nav className="px-2.5 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex gap-1">
         <button
           type="button"
           onClick={() => setTab('vault')}
-          className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition cursor-pointer ${
+          className={`flex-1 py-1.5 px-1.5 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition cursor-pointer ${
             tab === 'vault'
               ? 'bg-[var(--accent-solid)] text-white'
               : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
@@ -203,7 +217,7 @@ export function App() {
         <button
           type="button"
           onClick={() => setTab('generator')}
-          className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition cursor-pointer ${
+          className={`flex-1 py-1.5 px-1.5 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition cursor-pointer ${
             tab === 'generator'
               ? 'bg-[var(--accent-solid)] text-white'
               : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
@@ -214,15 +228,27 @@ export function App() {
         </button>
         <button
           type="button"
+          onClick={() => setTab('notes')}
+          className={`flex-1 py-1.5 px-1.5 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition cursor-pointer ${
+            tab === 'notes'
+              ? 'bg-[var(--accent-solid)] text-white'
+              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
+          }`}
+        >
+          <FileSignature className="w-3.5 h-3.5 shrink-0" />
+          Notes ({notes.length})
+        </button>
+        <button
+          type="button"
           onClick={() => setTab('settings')}
-          className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition cursor-pointer ${
+          className={`flex-1 py-1.5 px-1.5 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition cursor-pointer ${
             tab === 'settings'
               ? 'bg-[var(--accent-solid)] text-white'
               : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
           }`}
         >
           <Settings className="w-3.5 h-3.5 shrink-0" />
-          Configuración
+          {isOptionsPage ? 'Configuración' : 'Ajustes'}
         </button>
       </nav>
 
@@ -246,6 +272,13 @@ export function App() {
               setPendingGeneratedPassword(generatedPassword);
               setTab('vault');
             }}
+            onToast={showToast}
+          />
+        ) : tab === 'notes' ? (
+          <NotesView
+            notes={notes}
+            settings={status.settings}
+            onRefresh={refreshAll}
             onToast={showToast}
           />
         ) : (

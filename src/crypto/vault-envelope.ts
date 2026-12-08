@@ -3,6 +3,7 @@ import { sha512 } from '@noble/hashes/sha2.js';
 import type {
   CredentialPlaintext,
   EncryptedBlob,
+  EncryptedNoteEntry,
   EncryptedVaultEntry,
   StoredVault,
   UnlockedSessionKeys,
@@ -61,12 +62,23 @@ function buildEntryAad(origin: string, entryId: string): string {
   return `AEGIS-PQC|ENTRY|v${CNSA2_CONSTANTS.SCHEMA_VERSION}|${origin}|${entryId}`;
 }
 
-function serializeVaultForSignature(header: VaultHeader, entries: EncryptedVaultEntry[]): Uint8Array {
+function serializeVaultForSignature(
+  header: VaultHeader,
+  entries: EncryptedVaultEntry[],
+  notes?: EncryptedNoteEntry[],
+): Uint8Array {
   // Serialización JSON canónica (llaves ordenadas) invariante frente a chrome.storage.local
-  const payload = {
-    header,
-    entries,
-  };
+  const payload =
+    notes !== undefined
+      ? {
+          header,
+          entries,
+          notes,
+        }
+      : {
+          header,
+          entries,
+        };
   return utf8ToBytes(canonicalJsonStringify(payload));
 }
 
@@ -142,12 +154,18 @@ function validateKdfParams(kdf: VaultHeader['kdf'] | undefined): void {
   }
 }
 
-function signStoredVault(header: VaultHeader, entries: EncryptedVaultEntry[], mlDsaSk: Uint8Array): StoredVault {
-  const canonicalBytes = serializeVaultForSignature(header, entries);
+function signStoredVault(
+  header: VaultHeader,
+  entries: EncryptedVaultEntry[],
+  mlDsaSk: Uint8Array,
+  notes?: EncryptedNoteEntry[],
+): StoredVault {
+  const canonicalBytes = serializeVaultForSignature(header, entries, notes);
   const sig = signVaultDigest(mlDsaSk, canonicalBytes);
   return {
     header,
     entries,
+    ...(notes !== undefined ? { notes } : {}),
     signatureMlDsa87: bytesToBase64(sig),
   };
 }
@@ -164,7 +182,7 @@ export function isVaultCanonicalSignatureValid(vault: StoredVault): boolean {
       return false;
     }
     const sig = base64ToBytes(vault.signatureMlDsa87);
-    const canonicalBytes = serializeVaultForSignature(vault.header, vault.entries);
+    const canonicalBytes = serializeVaultForSignature(vault.header, vault.entries, vault.notes);
     return verifyVaultDigest(mlDsaPk, canonicalBytes, sig);
   } catch {
     return false;
@@ -180,7 +198,7 @@ export function resignVaultCanonical(
 ): StoredVault {
   const mlDsaSk = base64ToBytes(sessionKeys.mlDsaSk);
   try {
-    return signStoredVault(vault.header, vault.entries, mlDsaSk);
+    return signStoredVault(vault.header, vault.entries, mlDsaSk, vault.notes);
   } finally {
     zeroize(mlDsaSk);
   }
@@ -198,13 +216,28 @@ export function verifyVaultIntegrity(vault: StoredVault): boolean {
       return false;
     }
     const sig = base64ToBytes(vault.signatureMlDsa87);
-    if (verifyVaultDigest(mlDsaPk, serializeVaultForSignature(vault.header, vault.entries), sig)) {
+    if (
+      verifyVaultDigest(
+        mlDsaPk,
+        serializeVaultForSignature(vault.header, vault.entries, vault.notes),
+        sig,
+      )
+    ) {
       return true;
     }
-    if (verifyVaultDigest(mlDsaPk, utf8ToBytes(JSON.stringify({ header: vault.header, entries: vault.entries })), sig)) {
-      return true;
+    if (!vault.notes || vault.notes.length === 0) {
+      if (
+        verifyVaultDigest(
+          mlDsaPk,
+          utf8ToBytes(JSON.stringify({ header: vault.header, entries: vault.entries })),
+          sig,
+        )
+      ) {
+        return true;
+      }
+      return verifyVaultDigest(mlDsaPk, serializeVaultForLegacySignature(vault.header, vault.entries), sig);
     }
-    return verifyVaultDigest(mlDsaPk, serializeVaultForLegacySignature(vault.header, vault.entries), sig);
+    return false;
   } catch {
     return false;
   }
@@ -430,7 +463,29 @@ export function commitVaultEntries(
       monotonicCounter: vault.header.monotonicCounter + 1,
       updatedAt: Date.now(),
     };
-    return signStoredVault(nextHeader, nextEntries, mlDsaSk);
+    return signStoredVault(nextHeader, nextEntries, mlDsaSk, vault.notes);
+  } finally {
+    zeroize(mlDsaSk);
+  }
+}
+
+/**
+ * Actualiza el listado de notas cifradas de la bóveda incrementando el contador monotónico
+ * y firmando el nuevo estado completo con ML-DSA-87.
+ */
+export function commitVaultNotes(
+  vault: StoredVault,
+  sessionKeys: UnlockedSessionKeys,
+  nextNotes: EncryptedNoteEntry[],
+): StoredVault {
+  const mlDsaSk = base64ToBytes(sessionKeys.mlDsaSk);
+  try {
+    const nextHeader: VaultHeader = {
+      ...vault.header,
+      monotonicCounter: vault.header.monotonicCounter + 1,
+      updatedAt: Date.now(),
+    };
+    return signStoredVault(nextHeader, vault.entries, mlDsaSk, nextNotes);
   } finally {
     zeroize(mlDsaSk);
   }
@@ -481,7 +536,7 @@ export async function rotateMasterPassword(
       updatedAt: Date.now(),
     };
 
-    const nextVault = signStoredVault(nextHeader, vault.entries, mlDsaSk);
+    const nextVault = signStoredVault(nextHeader, vault.entries, mlDsaSk, vault.notes);
     const nextSession: UnlockedSessionKeys = {
       ...sessionKeys,
       saltPreviewHex: bytesToHex(newSalt.subarray(0, 8)),
@@ -672,6 +727,9 @@ export async function importEncryptedBackup(
     }
     if (!vault || typeof vault !== 'object' || !vault.header || !Array.isArray(vault.entries)) {
       throw new Error('Estructura interna de bóveda inválida en el respaldo');
+    }
+    if (vault.notes !== undefined && !Array.isArray(vault.notes)) {
+      throw new Error('Estructura interna de notas inválida en el respaldo');
     }
     if (vault.header.pqcPublicKeys?.mlDsa87Pk !== backup.mlDsaPk) {
       throw new Error('La llave pública ML-DSA-87 del respaldo no coincide con la bóveda interna');

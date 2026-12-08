@@ -2,6 +2,10 @@ import type { BackupFileEnvelope } from '../crypto/vault-envelope.js';
 import type {
   CredentialSummary,
   ExtensionSettings,
+  NoteCategory,
+  NoteSummary,
+  RevealedNote,
+  SignedMessageVerificationResult,
   VaultStatusResponse,
 } from './types.js';
 
@@ -27,6 +31,21 @@ export type RpcRequest =
       };
     }
   | { type: 'CREDENTIAL_DELETE'; id: string }
+  | { type: 'NOTES_LIST_MASKED' }
+  | { type: 'NOTE_REVEAL'; id: string }
+  | {
+      type: 'NOTE_SAVE';
+      payload: {
+        id?: string;
+        title: string;
+        content: string;
+        category: NoteCategory;
+        pinned: boolean;
+      };
+    }
+  | { type: 'NOTE_TOGGLE_PIN'; id: string }
+  | { type: 'NOTE_DELETE'; id: string }
+  | { type: 'NOTE_VERIFY_MESSAGE'; rawInput: string }
   | { type: 'SETTINGS_UPDATE'; patch: Partial<ExtensionSettings> }
   | { type: 'BACKUP_EXPORT'; masterPassword: string }
   | { type: 'BACKUP_IMPORT'; backup: BackupFileEnvelope; masterPassword: string }
@@ -53,6 +72,9 @@ export type RpcResponse =
   | { ok: true; status: VaultStatusResponse }
   | { ok: true; credentials: CredentialSummary[]; activeOrigin?: string }
   | { ok: true; revealed: { id: string; username: string; password: string; notes?: string } }
+  | { ok: true; notes: NoteSummary[] }
+  | { ok: true; revealedNote: RevealedNote }
+  | { ok: true; verification: SignedMessageVerificationResult }
   | { ok: true; savedId: string }
   | { ok: true; deleted: true }
   | { ok: true; settings: ExtensionSettings }

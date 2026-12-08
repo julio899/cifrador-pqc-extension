@@ -1,6 +1,30 @@
-# Aegis PQC — Bóveda Poscuántica CNSA 2.0
+<div align="center">
+  <img
+    src="./public/logo.jpeg"
+    alt="Aegis PQC — Bóveda Poscuántica CNSA 2.0"
+    width="220"
+    height="220"
+    style="border-radius: 24px;"
+  />
 
-Extensión para Chrome (**Manifest V3**) de gestión y autocompletado de contraseñas **Zero-Knowledge** con criptografía poscuántica alineada con el estándar **NSA CNSA 2.0 (Nivel 5)**. Todo el cifrado, derivación de llaves y firma digital se ejecuta 100% en local dentro del navegador (`connect-src 'none'`), sin servidores externos.
+  <h1>Aegis PQC — Bóveda Poscuántica CNSA 2.0</h1>
+
+  <p>
+    <strong>Bóveda Zero-Knowledge de contraseñas, notas cifradas y firma digital poscuántica (NSA CNSA 2.0 · Nivel 5)</strong>
+  </p>
+
+  <p>
+    <code>ML-KEM-1024 (FIPS 203)</code> ·
+    <code>ML-DSA-87 (FIPS 204)</code> ·
+    <code>AES-256-GCM</code> ·
+    <code>Argon2id + PBKDF2-SHA-512</code> ·
+    <code>Chrome MV3</code>
+  </p>
+</div>
+
+<br />
+
+Extensión para Chrome (**Manifest V3**) de gestión y autocompletado de contraseñas, **notas cifradas** y **firma digital de mensajes** bajo arquitectura **Zero-Knowledge** con criptografía poscuántica alineada con el estándar **NSA CNSA 2.0 (Nivel 5)**. Todo el cifrado, derivación de llaves y firma digital se ejecuta 100% en local dentro del navegador (`connect-src 'none'`), sin servidores externos.
 
 ---
 
@@ -43,7 +67,14 @@ Extensión para Chrome (**Manifest V3**) de gestión y autocompletado de contras
   - Acción rápida **Guardar en nuevo portal cifrado** que precarga la clave generada en `CredentialModal`.
 - **Copiado al lado en el modal (`CredentialModal`)**: botón de copiado junto al campo de contraseña (al lado de mostrar/ocultar).
 
-### 4. Autocompletado Anti-Phishing en Sitios Web
+### 4. Notes Cifradas y Firma Digital de Mensajes (`ML-DSA-87`)
+- **Pestaña `Notes` (`NotesView`) junto a `Generador`**:
+  - Permite redactar notas/mensajes con **Título**, **Etiqueta** (`General`, `Semilla`, `API Key`, `Mensaje`, `Personal`), fijado (`★`) y **Contenido**.
+  - Firma cada mensaje con **`ML-DSA-87` (FIPS 204)** sobre `SHA-512` y lo cifra con **`ML-KEM-1024` + `HKDF-SHA-384` + `AES-256-GCM`** (AAD ligado a `id + title`), guardando firma y resumen `SHA-384` exclusivamente dentro del bloque cifrado.
+  - Lista los títulos guardados en un **desplegable en la esquina superior derecha** con buscador y filtros por etiqueta/fijado, manteniendo el contenido **ofuscado** por defecto hasta pulsar el **Ojo** (con cuenta regresiva de auto-ocultado).
+  - Incluye copiado con auto-limpieza, copia de bloque firmado blindado (`-----BEGIN AEGIS PQC SIGNED MESSAGE-----`), descarga en `.txt` o `.pqc-note.json`, edición, borrado en 2 pasos y verificador `ML-DSA-87` integrado.
+
+### 5. Autocompletado Anti-Phishing en Sitios Web
 - **Verificación estricta de origen (`origin-guard.ts`)**: valida `sender.tab.url`, `sender.origin` y `sender.frameId`; bloquea *iframes* de origen cruzado, orígenes excluidos y sitios HTTP no cifrados en Modo Auto cuando `strictHttpsAutoFill` está activo (permitiendo `localhost` / `127.0.0.1` / `[::1]` en desarrollo).
 - **Aislamiento visual (`overlay.ts`)**: inyecta badges, selector de cuentas y avisos dentro de un `ShadowRoot` con `mode: 'closed'` evitando acceso de scripts de la página.
 - **Detección anti-honeypot (`detector.ts`)**: ignora campos ocultos, deshabilitados, de solo lectura o con dimensiones mínimas insuficientes antes de rellenar credenciales.
@@ -98,10 +129,11 @@ La compilación genera la extensión lista en el directorio `dist/` (`manifest.j
 
 ### Cobertura de Pruebas (`tests/`)
 
-La suite consta de **5 archivos de prueba (31 pruebas)**:
+La suite consta de **6 archivos de prueba (36 pruebas)**:
 
 - `tests/crypto.test.ts` (11 pruebas): salts de 256 bits, cifrado/descifrado `ML-KEM-1024 + AES-256-GCM`, detección de manipulación con `ML-DSA-87`, protección AAD por origen, rotación de Clave Maestra, respaldos `.pqc-vault`, invariancia de JSON canónico tras reordenamiento en `chrome.storage.local` y compatibilidad con firmas heredadas.
-- `tests/vault-workflow.test.ts` (6 pruebas): flujo E2E simulando `chrome.storage.local` con ordenamiento alfabético de llaves (creación de Clave Maestra, bloqueo explícito y por expiración de sesión, rechazo de operaciones bloqueadas, desbloqueo con Clave Maestra, *backoff* exponencial tras 3 fallos, rotación de clave, exportación y restauración sobre bóveda vacía y bloqueada, y ciclo con KDF real de producción `64 MiB Argon2id + 600k PBKDF2-SHA-512`).
+- `tests/signed-notes.test.ts` (4 pruebas): sellado y apertura de notas (`ML-KEM-1024 + AES-256-GCM + ML-DSA-87`), protección AAD por título, verificación externa de bloques blindados `AEGIS PQC SIGNED MESSAGE` y `.pqc-note.json`, rechazo ante manipulación de 1 carácter y descarga diferida en `note-io.ts`.
+- `tests/vault-workflow.test.ts` (7 pruebas): flujo E2E simulando `chrome.storage.local` con ordenamiento alfabético de llaves (creación de Clave Maestra, bloqueo explícito y por expiración de sesión, rechazo de operaciones bloqueadas, desbloqueo con Clave Maestra, *backoff* exponencial tras 3 fallos, rotación de clave, exportación y restauración sobre bóveda vacía y bloqueada, ciclo con KDF real de producción `64 MiB Argon2id + 600k PBKDF2-SHA-512` y ciclo completo de notas cifradas/firmadas).
 - `tests/password-generator.test.ts` (5 pruebas): longitudes mínimas/máximas y `NaN`, garantías de categorías, modo `avoidAmbiguous`, unicidad estadística y `copySecretWithAutoClear`.
 - `tests/backup-io.test.ts` (4 pruebas): descarga DOM diferida de `.pqc-vault`, validación de formato de respaldo y propagación de `lockedUntil` en `RpcError`.
 - `tests/security.test.ts` (5 pruebas): validación de origen HTTPS, bloqueo de *iframes* cross-origin, HTTP inseguro, `localhost` y orígenes excluidos.
@@ -114,6 +146,7 @@ La suite consta de **5 archivos de prueba (31 pruebas)**:
 .
 ├── public/
 │   ├── icons/                  # Iconos de la extensión (16, 32, 48, 128 px)
+│   ├── logo.jpeg               # Logotipo oficial de Aegis PQC
 │   └── manifest.json           # Manifiesto Chrome MV3 (CSP connect-src 'none')
 ├── src/
 │   ├── background/
@@ -133,18 +166,21 @@ La suite consta de **5 archivos de prueba (31 pruebas)**:
 │   │   ├── kdf.ts              # Cascada Argon2id + PBKDF2-SHA-512 + HKDF-SHA-512
 │   │   ├── password-generator.ts # Generador CSPRNG y estimación de entropía
 │   │   ├── pqc.ts              # Wrappers ML-KEM-1024 y ML-DSA-87
+│   │   ├── signed-notes.ts     # Notas cifradas ML-KEM-1024 y firma/verificación ML-DSA-87
 │   │   └── vault-envelope.ts   # Ciclo de vida de bóveda y respaldos .pqc-vault
 │   ├── shared/
 │   │   ├── protocol.ts         # Contrato tipado RPC entre UI/Content y Service Worker
 │   │   └── types.ts            # Modelos de datos y configuración por defecto
 │   └── ui/
 │       ├── backup-io.ts        # Descarga y parseo seguro de archivos .pqc-vault
+│       ├── note-io.ts          # Descarga segura de comprobantes firmados (.txt / .pqc-note.json)
 │       ├── rpc-client.ts       # Cliente RPC, RpcError y copiado con auto-limpieza
-│       ├── App.tsx             # Shell principal (Portales, Generador, Configuración)
+│       ├── App.tsx             # Shell principal (Portales, Generador, Notes, Ajustes)
 │       ├── main.tsx            # Punto de entrada React
 │       ├── styles/index.css    # Variables de tema (Titanio Oscuro / Porcelana Claro)
 │       └── components/
 │           ├── CredentialModal.tsx
+│           ├── NotesView.tsx
 │           ├── OnboardingView.tsx
 │           ├── PasswordGeneratorView.tsx
 │           ├── RestoreBackupSection.tsx
