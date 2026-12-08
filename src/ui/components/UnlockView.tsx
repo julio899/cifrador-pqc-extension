@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ChevronDown, ChevronUp, Eye, EyeOff, Lock, ShieldCheck, Upload } from 'lucide-react';
+import { ChevronDown, ChevronUp, Eye, EyeOff, ShieldCheck, Upload } from 'lucide-react';
 import type { VaultStatusResponse } from '../../shared/types.js';
 import { RpcError, callRpc } from '../rpc-client.js';
+import { AegisAppIcon } from './AegisAppIcon.js';
 import { RestoreBackupSection } from './RestoreBackupSection.js';
 
 interface Props {
@@ -66,9 +67,7 @@ export function UnlockView({ status, initialShowRestore = false, onUnlocked }: P
   return (
     <div className="flex flex-col h-full p-6 justify-between overflow-y-auto">
       <div className="mt-2">
-        <div className="w-12 h-12 rounded-2xl mx-auto mb-4 flex items-center justify-center bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--accent-primary)]">
-          <Lock className="w-6 h-6" />
-        </div>
+        <AegisAppIcon className="w-12 h-12 rounded-2xl mx-auto mb-4" />
         <h1 className="font-display text-lg font-bold text-center">Bóveda Bloqueada</h1>
         <p className="text-xs text-center text-[var(--text-secondary)] mt-1">
           {status.entryCount} {status.entryCount === 1 ? 'portal cifrado' : 'portales cifrados'} con{' '}

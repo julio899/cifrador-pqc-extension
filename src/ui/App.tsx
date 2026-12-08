@@ -6,9 +6,9 @@ import {
   Lock,
   Maximize2,
   Settings,
-  ShieldCheck,
 } from 'lucide-react';
 import type { CredentialSummary, NoteSummary, VaultStatusResponse } from '../shared/types.js';
+import { AegisAppIcon } from './components/AegisAppIcon.js';
 import { NotesView } from './components/NotesView.js';
 import { OnboardingView } from './components/OnboardingView.js';
 import { PasswordGeneratorView } from './components/PasswordGeneratorView.js';
@@ -167,9 +167,7 @@ export function App() {
       {/* Barra superior con sello CNSA 2.0 */}
       <header className="px-3.5 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <div className="w-7 h-7 rounded-lg flex items-center justify-center bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--accent-primary)]">
-            <ShieldCheck className="w-4 h-4" />
-          </div>
+          <AegisAppIcon className="w-7 h-7 rounded-lg" />
           <div>
             <div className="font-display text-xs font-bold leading-tight">Aegis PQC</div>
             <div className="text-[10px] font-mono-secure text-[var(--status-verified)] leading-tight">

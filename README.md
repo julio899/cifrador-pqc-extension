@@ -125,6 +125,7 @@ La compilación genera la extensión lista en el directorio `dist/` (`manifest.j
 | `pnpm dev` | Compila en modo observación (`vite build --watch`). |
 | `pnpm typecheck` | Ejecuta verificación estricta de TypeScript (`tsc --noEmit`). |
 | `pnpm test` | Ejecuta toda la suite de pruebas con Vitest (`vitest run`). |
+| `pnpm icons` | Regenera `public/icons/icon-{16,32,48,128}.png` desde `public/medusa_24X24.svg`. |
 | `pnpm build` | Verifica tipos y genera el paquete de producción en `dist/`. |
 
 ### Cobertura de Pruebas (`tests/`)
@@ -147,6 +148,7 @@ La suite consta de **6 archivos de prueba (36 pruebas)**:
 ├── public/
 │   ├── icons/                  # Iconos de la extensión (16, 32, 48, 128 px)
 │   ├── logo.jpeg               # Logotipo oficial de Aegis PQC
+│   ├── medusa_24X24.svg        # Icono vectorial SVG de la aplicación (Aegis Medusa)
 │   └── manifest.json           # Manifiesto Chrome MV3 (CSP connect-src 'none')
 ├── src/
 │   ├── background/

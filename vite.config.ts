@@ -19,6 +19,7 @@ function contentScriptIifePlugin() {
         platform: 'browser',
         target: 'chrome120',
         minify: true,
+        loader: { '.svg': 'text' },
         outfile: resolve(__dirname, 'dist/content.js'),
       });
     },

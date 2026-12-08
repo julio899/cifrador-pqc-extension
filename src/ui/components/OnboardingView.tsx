@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { Eye, EyeOff, KeyRound, ShieldCheck } from 'lucide-react';
+import { Eye, EyeOff, KeyRound } from 'lucide-react';
 import { estimatePasswordEntropyBits } from '../../crypto/password-generator.js';
 import { callRpc } from '../rpc-client.js';
 import type { VaultStatusResponse } from '../../shared/types.js';
+import { AegisAppIcon } from './AegisAppIcon.js';
 import { RestoreBackupSection } from './RestoreBackupSection.js';
 
 interface Props {
@@ -52,9 +53,7 @@ export function OnboardingView({ initialImportMode = false, onComplete }: Props)
     <div className="flex flex-col h-full p-5 justify-between overflow-y-auto">
       <div>
         <div className="flex items-center gap-3 mb-4">
-          <div className="w-10 h-10 rounded-xl flex items-center justify-center border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--accent-primary)]">
-            <ShieldCheck className="w-5 h-5" />
-          </div>
+          <AegisAppIcon className="w-10 h-10 rounded-xl" />
           <div>
             <h1 className="font-display text-lg font-bold tracking-tight">Aegis PQC</h1>
             <p className="text-xs text-[var(--text-secondary)]">
