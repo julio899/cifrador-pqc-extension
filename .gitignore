@@ -3,10 +3,12 @@ node_modules/
 dist/
 coverage/
 .vite/
+publicacion.md
 
 # Empaquetado y llaves privadas de extensión Chrome
 *.pem
 *.crx
+*.zip
 
 # Respaldos locales de bóveda y entorno
 *.pqc-vault

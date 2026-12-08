@@ -1,4 +1,10 @@
+import {
+  detectDefaultLanguage,
+  translate,
+  translateSystemMessage,
+} from '../shared/i18n.js';
 import type { PortalMatchAccount } from '../shared/protocol.js';
+import type { AppLanguage } from '../shared/types.js';
 import aegisSvgRaw from '../../public/Aegis.svg';
 
 const AEGIS_BADGE_SVG = aegisSvgRaw
@@ -174,6 +180,7 @@ export class AegisShadowOverlay {
   private shadow: ShadowRoot;
   private popoverEl: HTMLDivElement | null = null;
   private toastTimer: number | null = null;
+  private lang: AppLanguage = detectDefaultLanguage();
 
   constructor() {
     this.host = document.createElement('div');
@@ -185,6 +192,18 @@ export class AegisShadowOverlay {
     document.documentElement.appendChild(this.host);
   }
 
+  setLanguage(lang: AppLanguage): void {
+    this.lang = lang;
+    const badgeTitle = translate(lang, 'overlay.badgeTitle');
+    this.shadow.querySelectorAll<HTMLButtonElement>('.aegis-badge-btn').forEach((btn) => {
+      btn.title = badgeTitle;
+    });
+  }
+
+  getLanguage(): AppLanguage {
+    return this.lang;
+  }
+
   attachBadgeToInput(
     input: HTMLInputElement,
     onClick: () => void,
@@ -192,7 +211,7 @@ export class AegisShadowOverlay {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'aegis-badge-btn';
-    btn.title = 'Aegis PQC (CNSA 2.0) — Autocompletar';
+    btn.title = translate(this.lang, 'overlay.badgeTitle');
     btn.innerHTML = AEGIS_BADGE_SVG;
 
     const reposition = () => {
@@ -250,13 +269,12 @@ export class AegisShadowOverlay {
     if (!unlocked) {
       const empty = document.createElement('div');
       empty.className = 'aegis-empty';
-      empty.textContent =
-        'Bóveda bloqueada. Abre el icono de Aegis PQC en la barra de Chrome e introduce tu Clave Maestra.';
+      empty.textContent = translate(this.lang, 'overlay.vaultLockedMsg');
       pop.appendChild(empty);
     } else if (accounts.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'aegis-empty';
-      empty.textContent = 'No hay credenciales guardadas para este portal.';
+      empty.textContent = translate(this.lang, 'overlay.emptyPortalAccounts');
       pop.appendChild(empty);
     } else {
       const list = document.createElement('div');
@@ -338,11 +356,11 @@ export class AegisShadowOverlay {
 
     const title = document.createElement('div');
     title.className = 'aegis-save-title';
-    title.textContent = '¿Guardar clave en Aegis PQC?';
+    title.textContent = translate(this.lang, 'overlay.saveOfferTitle');
 
     const sub = document.createElement('div');
     sub.className = 'aegis-save-sub';
-    sub.textContent = `${username || 'Usuario'} · ${origin}`;
+    sub.textContent = `${username || translate(this.lang, 'overlay.defaultUser')} · ${origin}`;
 
     const actions = document.createElement('div');
     actions.className = 'aegis-save-actions';
@@ -350,24 +368,25 @@ export class AegisShadowOverlay {
     const dismissBtn = document.createElement('button');
     dismissBtn.type = 'button';
     dismissBtn.className = 'aegis-btn-ghost';
-    dismissBtn.textContent = 'Ahora no';
+    dismissBtn.textContent = translate(this.lang, 'overlay.dismissBtn');
     dismissBtn.onclick = () => banner.remove();
 
     const saveBtn = document.createElement('button');
     saveBtn.type = 'button';
     saveBtn.className = 'aegis-btn-primary';
-    saveBtn.textContent = 'Cifrar y guardar';
+    saveBtn.textContent = translate(this.lang, 'overlay.encryptAndSaveBtn');
     saveBtn.onclick = async () => {
       try {
         await onSave();
         banner.remove();
-        this.showToast('Credencial cifrada con ML-KEM-1024');
+        this.showToast(translate(this.lang, 'overlay.savedToast'));
       } catch (err) {
         banner.remove();
-        this.showToast(
-          err instanceof Error ? err.message : 'No se pudo guardar la credencial',
-          true,
-        );
+        const msg =
+          err instanceof Error
+            ? translateSystemMessage(err.message, this.lang)
+            : translate(this.lang, 'overlay.errSaveFallback');
+        this.showToast(msg, true);
       }
     };
 

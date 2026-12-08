@@ -9,12 +9,14 @@ import {
 } from 'lucide-react';
 import type { CredentialSummary, NoteSummary, VaultStatusResponse } from '../shared/types.js';
 import { AegisAppIcon } from './components/AegisAppIcon.js';
+import { LanguageSelector } from './components/LanguageSelector.js';
 import { NotesView } from './components/NotesView.js';
 import { OnboardingView } from './components/OnboardingView.js';
 import { PasswordGeneratorView } from './components/PasswordGeneratorView.js';
 import { SettingsView } from './components/SettingsView.js';
 import { UnlockView } from './components/UnlockView.js';
 import { VaultListView } from './components/VaultListView.js';
+import { I18nProvider, useI18n } from './i18n-context.js';
 import { isExtensionOptionsPage, isRestoreViewRequested } from './backup-io.js';
 import {
   callRpc,
@@ -123,10 +125,77 @@ export function App() {
     setTab('vault');
   }
 
+  return (
+    <I18nProvider
+      settingsLanguage={status?.settings.language}
+      onLanguagePersisted={(nextLang) =>
+        setStatus((prev) =>
+          prev ? { ...prev, settings: { ...prev.settings, language: nextLang } } : prev,
+        )
+      }
+    >
+      <AppContent
+        status={status}
+        credentials={credentials}
+        notes={notes}
+        activeOrigin={activeOrigin}
+        activeTabUrl={activeTabUrl}
+        tab={tab}
+        restoreView={restoreView}
+        pendingGeneratedPassword={pendingGeneratedPassword}
+        toast={toast}
+        setStatus={setStatus}
+        setTab={setTab}
+        setPendingGeneratedPassword={setPendingGeneratedPassword}
+        refreshAll={refreshAll}
+        handleLock={handleLock}
+        showToast={showToast}
+      />
+    </I18nProvider>
+  );
+}
+
+interface AppContentProps {
+  status: VaultStatusResponse | null;
+  credentials: CredentialSummary[];
+  notes: NoteSummary[];
+  activeOrigin?: string;
+  activeTabUrl?: string;
+  tab: ActiveTab;
+  restoreView: boolean;
+  pendingGeneratedPassword: string | null;
+  toast: string | null;
+  setStatus: React.Dispatch<React.SetStateAction<VaultStatusResponse | null>>;
+  setTab: (tab: ActiveTab) => void;
+  setPendingGeneratedPassword: (pwd: string | null) => void;
+  refreshAll: () => Promise<void>;
+  handleLock: () => Promise<void>;
+  showToast: (msg: string) => void;
+}
+
+function AppContent({
+  status,
+  credentials,
+  notes,
+  activeOrigin,
+  activeTabUrl,
+  tab,
+  restoreView,
+  pendingGeneratedPassword,
+  toast,
+  setStatus,
+  setTab,
+  setPendingGeneratedPassword,
+  refreshAll,
+  handleLock,
+  showToast,
+}: AppContentProps) {
+  const { t } = useI18n();
+
   if (!status) {
     return (
       <div className="h-screen flex items-center justify-center text-xs text-[var(--text-secondary)]">
-        Iniciando motor criptográfico CNSA 2.0…
+        {t('app.loadingEngine')}
       </div>
     );
   }
@@ -164,24 +233,26 @@ export function App() {
 
   return (
     <div className="h-screen flex flex-col bg-[var(--bg-base)] text-[var(--text-primary)]">
-      {/* Barra superior con sello CNSA 2.0 */}
-      <header className="px-3.5 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <AegisAppIcon className="w-7 h-7 rounded-lg" />
-          <div>
+      {/* Barra superior con sello CNSA 2.0 y selector de idioma */}
+      <header className="px-3.5 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <AegisAppIcon className="w-7 h-7 rounded-lg shrink-0" />
+          <div className="min-w-0">
             <div className="font-display text-xs font-bold leading-tight">Aegis PQC</div>
-            <div className="text-[10px] font-mono-secure text-[var(--status-verified)] leading-tight">
-              CNSA 2.0 · {status.settings.autoFillEnabled ? 'MODO AUTO ON' : 'MANUAL'}
+            <div className="text-[10px] font-mono-secure text-[var(--status-verified)] leading-tight truncate">
+              {status.settings.autoFillEnabled ? t('app.modeAutoOn') : t('app.modeManual')}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <LanguageSelector />
           {!isOptionsPage && (
             <button
               type="button"
               onClick={() => chrome.runtime.openOptionsPage()}
-              title="Abrir vista completa"
+              title={t('app.openFullView')}
+              aria-label={t('app.openFullView')}
               className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
             >
               <Maximize2 className="w-3.5 h-3.5" />
@@ -190,7 +261,8 @@ export function App() {
           <button
             type="button"
             onClick={handleLock}
-            title="Bloquear bóveda ahora"
+            title={t('app.lockNow')}
+            aria-label={t('app.lockNow')}
             className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-rose-400 hover:bg-[var(--bg-elevated)] cursor-pointer"
           >
             <Lock className="w-3.5 h-3.5" />
@@ -210,7 +282,7 @@ export function App() {
           }`}
         >
           <KeyRound className="w-3.5 h-3.5 shrink-0" />
-          Portales ({credentials.length})
+          {t('app.navPortals', { count: credentials.length })}
         </button>
         <button
           type="button"
@@ -222,7 +294,7 @@ export function App() {
           }`}
         >
           <Dices className="w-3.5 h-3.5 shrink-0" />
-          Generador
+          {t('app.navGenerator')}
         </button>
         <button
           type="button"
@@ -234,7 +306,7 @@ export function App() {
           }`}
         >
           <FileSignature className="w-3.5 h-3.5 shrink-0" />
-          Notes ({notes.length})
+          {t('app.navNotes', { count: notes.length })}
         </button>
         <button
           type="button"
@@ -246,7 +318,7 @@ export function App() {
           }`}
         >
           <Settings className="w-3.5 h-3.5 shrink-0" />
-          {isOptionsPage ? 'Configuración' : 'Ajustes'}
+          {isOptionsPage ? t('app.navSettingsFull') : t('app.navSettingsCompact')}
         </button>
       </nav>
 

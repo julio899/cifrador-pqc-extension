@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { CredentialSummary, ExtensionSettings } from '../../shared/types.js';
+import { useI18n } from '../i18n-context.js';
 import { callRpc, copySecretWithAutoClear } from '../rpc-client.js';
 import { CredentialModal, type CredentialDraft } from './CredentialModal.js';
 
@@ -36,6 +37,7 @@ export function VaultListView({
   onRefresh,
   onToast,
 }: Props) {
+  const { lang, t, formatError } = useI18n();
   const [query, setQuery] = useState('');
   const [revealedMap, setRevealedMap] = useState<Record<string, string>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -77,7 +79,7 @@ export function VaultListView({
 
   useEffect(() => {
     return () => {
-      Object.values(revealTimers.current).forEach((t) => window.clearTimeout(t));
+      Object.values(revealTimers.current).forEach((timer) => window.clearTimeout(timer));
     };
   }, []);
 
@@ -126,7 +128,7 @@ export function VaultListView({
         });
       }, timeoutMs);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Error descifrando credencial');
+      onToast(formatError(err, 'vault.errDecryptFallback'));
     }
   }
 
@@ -143,14 +145,14 @@ export function VaultListView({
         });
         secret = res.revealed.password;
       }
-      const toastMsg = await copySecretWithAutoClear(secret, settings.clipboardClearSeconds);
+      const toastMsg = await copySecretWithAutoClear(secret, settings.clipboardClearSeconds, lang);
       setCopiedId(id);
       onToast(toastMsg);
       window.setTimeout(() => {
         setCopiedId((curr) => (curr === id ? null : curr));
       }, 2000);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'No se pudo copiar al portapapeles');
+      onToast(formatError(err, 'vault.errCopyFallback'));
     }
   }
 
@@ -174,7 +176,7 @@ export function VaultListView({
         autoFillPreferred: item.autoFillPreferred,
       });
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Error abriendo credencial');
+      onToast(formatError(err, 'vault.errOpenFallback'));
     }
   }
 
@@ -183,18 +185,18 @@ export function VaultListView({
       await callRpc({ type: 'CREDENTIAL_DELETE', id });
       setConfirmDeleteId(null);
       await onRefresh();
-      onToast('Portal eliminado y bóveda re-firmada con ML-DSA-87');
+      onToast(t('vault.toastDeleted'));
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Error eliminando portal');
+      onToast(formatError(err, 'vault.errDeleteFallback'));
     }
   }
 
   async function handleFillTab(id: string) {
     try {
       await callRpc({ type: 'POPUP_FILL_ACTIVE_TAB', id });
-      onToast('Credencial inyectada en el portal activo');
+      onToast(t('vault.toastInjected'));
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'No se encontró formulario activo');
+      onToast(formatError(err, 'vault.errNoActiveForm'));
     }
   }
 
@@ -213,7 +215,7 @@ export function VaultListView({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Buscar portal o usuario..."
+            placeholder={t('vault.searchPlaceholder')}
             className="w-full pl-8 pr-3 py-1.5 rounded-lg text-xs bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:outline-none focus:border-[var(--accent-primary)]"
           />
         </div>
@@ -223,7 +225,7 @@ export function VaultListView({
           className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-solid)] text-white flex items-center gap-1 hover:opacity-95 shrink-0 cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" />
-          Nuevo
+          {t('vault.newBtn')}
         </button>
       </div>
 
@@ -232,10 +234,12 @@ export function VaultListView({
           <div className="rounded-xl p-6 text-center border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)] mt-4">
             <Globe className="w-7 h-7 mx-auto mb-2 text-[var(--accent-primary)] opacity-80" />
             <p className="text-xs font-medium text-[var(--text-primary)]">
-              {credentials.length === 0 ? 'Tu bóveda poscuántica está vacía' : 'Sin resultados para tu búsqueda'}
+              {credentials.length === 0
+                ? t('vault.emptyVaultTitle')
+                : t('vault.emptySearchTitle')}
             </p>
             <p className="text-[11px] text-[var(--text-secondary)] mt-1">
-              Guarda tu primer portal y protégelo con encapsulamiento ML-KEM-1024.
+              {t('vault.emptySubtitle')}
             </p>
           </div>
         ) : (
@@ -261,7 +265,7 @@ export function VaultListView({
                       </span>
                       {matchesActiveTab && (
                         <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-sky-500/15 text-[var(--accent-primary)]">
-                          PORTAL ACTIVO
+                          {t('vault.activePortalBadge')}
                         </span>
                       )}
                     </div>
@@ -275,7 +279,7 @@ export function VaultListView({
                       <button
                         type="button"
                         onClick={() => handleFillTab(item.id)}
-                        title="Autocompletar en pestaña actual"
+                        title={t('vault.autofillActiveTabTitle')}
                         className="p-1.5 rounded-lg text-[var(--accent-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                       >
                         <Sparkles className="w-3.5 h-3.5" />
@@ -284,7 +288,7 @@ export function VaultListView({
                     <button
                       type="button"
                       onClick={() => openEdit(item)}
-                      title="Editar portal"
+                      title={t('vault.editPortalTitle')}
                       className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                     >
                       <Pencil className="w-3.5 h-3.5" />
@@ -295,13 +299,13 @@ export function VaultListView({
                         onClick={() => handleDelete(item.id)}
                         className="px-2 py-1 rounded-md text-[10px] font-semibold bg-rose-600 text-white cursor-pointer"
                       >
-                        Confirmar
+                        {t('vault.confirmBtn')}
                       </button>
                     ) : (
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteId(item.id)}
-                        title="Eliminar portal"
+                        title={t('vault.deletePortalTitle')}
                         className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-rose-400 hover:bg-[var(--bg-elevated)] cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -324,8 +328,8 @@ export function VaultListView({
                     <button
                       type="button"
                       onClick={() => toggleReveal(item.id)}
-                      aria-label={isRevealed ? 'Ocultar clave' : 'Mostrar clave'}
-                      title={isRevealed ? 'Ocultar clave' : 'Mostrar clave'}
+                      aria-label={isRevealed ? t('vault.hidePasswordLabel') : t('vault.showPasswordLabel')}
+                      title={isRevealed ? t('vault.hidePasswordLabel') : t('vault.showPasswordLabel')}
                       className="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                     >
                       {isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -334,8 +338,8 @@ export function VaultListView({
                     <button
                       type="button"
                       onClick={() => copyPassword(item.id)}
-                      aria-label="Copiar clave al portapapeles"
-                      title="Copiar clave al portapapeles"
+                      aria-label={t('vault.copyPasswordLabel')}
+                      title={t('vault.copyPasswordLabel')}
                       className={`p-1.5 rounded-md transition cursor-pointer ${
                         isCopied
                           ? 'text-[var(--status-verified)] bg-emerald-500/10'
@@ -360,7 +364,7 @@ export function VaultListView({
           onSaved={async () => {
             setEditingDraft(null);
             await onRefresh();
-            onToast('Portal cifrado con ML-KEM-1024 + AES-256-GCM');
+            onToast(t('vault.toastSaved'));
           }}
           onToast={onToast}
         />

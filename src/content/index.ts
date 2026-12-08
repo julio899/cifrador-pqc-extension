@@ -1,4 +1,6 @@
+import { isSupportedLanguage, translate } from '../shared/i18n.js';
 import type { RpcRequest, RpcResponse } from '../shared/protocol.js';
+import type { AppLanguage } from '../shared/types.js';
 import {
   findAssociatedUsernameInput,
   findPasswordInputs,
@@ -34,8 +36,11 @@ async function performFill(passwordInput: HTMLInputElement, accountId?: string):
   if (usernameInput) {
     fillInputElement(usernameInput, res.filled.username);
   }
+  const ui = getOverlay();
   fillInputElement(passwordInput, res.filled.password);
-  getOverlay().showToast(`Completado · ${res.filled.portalName} (CNSA 2.0)`);
+  ui.showToast(
+    translate(ui.getLanguage(), 'overlay.filledToast', { portal: res.filled.portalName }),
+  );
 }
 
 async function instrumentPasswordField(passwordInput: HTMLInputElement): Promise<void> {
@@ -47,9 +52,11 @@ async function instrumentPasswordField(passwordInput: HTMLInputElement): Promise
   const state = queryRes.portalState;
 
   const ui = getOverlay();
+  ui.setLanguage(state.language);
   ui.attachBadgeToInput(passwordInput, async () => {
     const latest = await sendRpc({ type: 'CONTENT_QUERY_PORTAL' });
     if (!latest.ok || !('portalState' in latest)) return;
+    ui.setLanguage(latest.portalState.language);
     ui.showAccountSelector(
       passwordInput,
       latest.portalState.unlocked,
@@ -83,6 +90,7 @@ async function instrumentPasswordField(passwordInput: HTMLInputElement): Promise
       const latest = await sendRpc({ type: 'CONTENT_QUERY_PORTAL' });
       if (!latest.ok || !('portalState' in latest)) return;
       const ps = latest.portalState;
+      ui.setLanguage(ps.language);
       if (!ps.unlocked || !ps.promptSaveCredentials) return;
 
       const alreadyStored = ps.accounts.some((acc) => acc.username === username);
@@ -95,7 +103,7 @@ async function instrumentPasswordField(passwordInput: HTMLInputElement): Promise
             portalName: document.title || undefined,
           });
           if (!saveRes.ok) {
-            throw new Error(saveRes.error || 'No se pudo guardar la credencial');
+            throw new Error(saveRes.error || translate(ui.getLanguage(), 'overlay.errSaveFallback'));
           }
         });
       }
@@ -110,16 +118,42 @@ async function scanDocument(): Promise<void> {
   }
 }
 
-chrome.runtime.onMessage.addListener((msg: { type?: string; username?: string; password?: string; portalName?: string }) => {
-  if (msg?.type === 'AEGIS_INJECT_FROM_POPUP' && typeof msg.password === 'string') {
-    const visiblePwd = findPasswordInputs(document).find((el) => isVisibleForAutofill(el));
-    if (visiblePwd) {
-      const userEl = findAssociatedUsernameInput(visiblePwd);
-      if (userEl && msg.username) {
-        fillInputElement(userEl, msg.username);
+chrome.runtime.onMessage.addListener(
+  (msg: {
+    type?: string;
+    username?: string;
+    password?: string;
+    portalName?: string;
+    language?: AppLanguage;
+  }) => {
+    if (msg?.type === 'AEGIS_INJECT_FROM_POPUP' && typeof msg.password === 'string') {
+      const ui = getOverlay();
+      if (isSupportedLanguage(msg.language)) {
+        ui.setLanguage(msg.language);
       }
-      fillInputElement(visiblePwd, msg.password);
-      getOverlay().showToast(`Completado · ${msg.portalName ?? 'Portal'}`);
+      const visiblePwd = findPasswordInputs(document).find((el) => isVisibleForAutofill(el));
+      if (visiblePwd) {
+        const userEl = findAssociatedUsernameInput(visiblePwd);
+        if (userEl && msg.username) {
+          fillInputElement(userEl, msg.username);
+        }
+        fillInputElement(visiblePwd, msg.password);
+        const lang = ui.getLanguage();
+        ui.showToast(
+          translate(lang, 'overlay.filledSimpleToast', {
+            portal: msg.portalName ?? translate(lang, 'overlay.portalFallback'),
+          }),
+        );
+      }
+    }
+  },
+);
+
+chrome.storage?.onChanged?.addListener((changes, areaName) => {
+  if (areaName === 'local' && 'aegis_settings_v1' in changes && overlay) {
+    const nextSettings = changes.aegis_settings_v1?.newValue as { language?: unknown } | undefined;
+    if (isSupportedLanguage(nextSettings?.language)) {
+      overlay.setLanguage(nextSettings.language);
     }
   }
 });

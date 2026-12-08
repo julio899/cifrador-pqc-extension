@@ -1,4 +1,6 @@
+import { translate } from '../shared/i18n.js';
 import type { RpcRequest, RpcResponse } from '../shared/protocol.js';
+import type { AppLanguage } from '../shared/types.js';
 
 export class RpcError extends Error {
   readonly lockedUntil?: number;
@@ -46,10 +48,11 @@ export function registerClipboardClearListener(): () => void {
 export async function copySecretWithAutoClear(
   secret: string,
   clipboardClearSeconds: number,
+  lang: AppLanguage = 'es',
 ): Promise<string> {
   await navigator.clipboard.writeText(secret);
   await callRpc({ type: 'CLIPBOARD_SCHEDULE_CLEAR' });
   return clipboardClearSeconds > 0
-    ? `Copiada al portapapeles (se limpiará en ${clipboardClearSeconds}s)`
-    : 'Copiada al portapapeles';
+    ? translate(lang, 'clipboard.copiedWithTimer', { seconds: clipboardClearSeconds })
+    : translate(lang, 'clipboard.copiedPlain');
 }

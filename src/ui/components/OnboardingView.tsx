@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { Eye, EyeOff, KeyRound } from 'lucide-react';
 import { estimatePasswordEntropyBits } from '../../crypto/password-generator.js';
-import { callRpc } from '../rpc-client.js';
 import type { VaultStatusResponse } from '../../shared/types.js';
+import { useI18n } from '../i18n-context.js';
+import { callRpc } from '../rpc-client.js';
 import { AegisAppIcon } from './AegisAppIcon.js';
+import { LanguageSelector } from './LanguageSelector.js';
 import { RestoreBackupSection } from './RestoreBackupSection.js';
 
 interface Props {
@@ -12,6 +14,7 @@ interface Props {
 }
 
 export function OnboardingView({ initialImportMode = false, onComplete }: Props) {
+  const { t, formatError } = useI18n();
   const [masterPassword, setMasterPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPwd, setShowPwd] = useState(false);
@@ -21,17 +24,21 @@ export function OnboardingView({ initialImportMode = false, onComplete }: Props)
 
   const entropy = estimatePasswordEntropyBits(masterPassword);
   const strengthLabel =
-    entropy >= 90 ? 'Fortaleza Poscuántica Alta' : entropy >= 60 ? 'Aceptable' : 'Débil (añade más variedad)';
+    entropy >= 90
+      ? t('onboarding.strengthHigh')
+      : entropy >= 60
+        ? t('onboarding.strengthAcceptable')
+        : t('onboarding.strengthWeak');
 
   async function handleCreate(e: FormEvent) {
     e.preventDefault();
     setError(null);
     if (masterPassword.length < 10) {
-      setError('La Clave Maestra debe tener al menos 10 caracteres.');
+      setError(t('onboarding.errMinLength'));
       return;
     }
     if (masterPassword !== confirmPassword) {
-      setError('Las claves maestras no coinciden.');
+      setError(t('onboarding.errMismatch'));
       return;
     }
 
@@ -43,7 +50,7 @@ export function OnboardingView({ initialImportMode = false, onComplete }: Props)
       });
       onComplete(res.status);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error inicializando bóveda');
+      setError(formatError(err, 'onboarding.errInitFallback'));
     } finally {
       setLoading(false);
     }
@@ -52,24 +59,32 @@ export function OnboardingView({ initialImportMode = false, onComplete }: Props)
   return (
     <div className="flex flex-col h-full p-5 justify-between overflow-y-auto">
       <div>
-        <div className="flex items-center gap-3 mb-4">
-          <AegisAppIcon className="w-10 h-10 rounded-xl" />
-          <div>
-            <h1 className="font-display text-lg font-bold tracking-tight">Aegis PQC</h1>
-            <p className="text-xs text-[var(--text-secondary)]">
-              Estándar NSA CNSA 2.0 · Zero-Knowledge
-            </p>
+        <div className="flex items-start justify-between gap-2 mb-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <AegisAppIcon className="w-10 h-10 rounded-xl shrink-0" />
+            <div className="min-w-0">
+              <h1 className="font-display text-lg font-bold tracking-tight">Aegis PQC</h1>
+              <p className="text-xs text-[var(--text-secondary)]">
+                {t('onboarding.subtitle')}
+              </p>
+            </div>
           </div>
+
+          <LanguageSelector />
         </div>
 
         <div className="rounded-xl p-3.5 mb-4 border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs leading-relaxed text-[var(--text-secondary)]">
           <div className="font-semibold text-[var(--text-primary)] mb-1">
-            Arquitectura Poscuántica Nivel 5
+            {t('onboarding.cardTitle')}
           </div>
-          Tu Clave Maestra nunca se guarda. Al crear la bóveda se genera un{' '}
-          <span className="text-[var(--accent-primary)] font-medium">Salt CSPRNG de 256 bits</span>{' '}
-          y un par de llaves <span className="font-mono-secure">ML-KEM-1024</span> +{' '}
-          <span className="font-mono-secure">ML-DSA-87</span>.
+          {t('onboarding.cardBodyBeforeSalt')}{' '}
+          <span className="text-[var(--accent-primary)] font-medium">
+            {t('onboarding.cardSaltHighlight')}
+          </span>{' '}
+          {t('onboarding.cardBodyMiddle')}{' '}
+          <span className="font-mono-secure">ML-KEM-1024</span> +{' '}
+          <span className="font-mono-secure">ML-DSA-87</span>
+          {t('onboarding.cardBodyAfterKeys') ? ` ${t('onboarding.cardBodyAfterKeys')}` : ''}.
         </div>
 
         <div className="flex gap-2 mb-4">
@@ -79,13 +94,13 @@ export function OnboardingView({ initialImportMode = false, onComplete }: Props)
               setImportMode(false);
               setError(null);
             }}
-            className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-medium border transition ${
+            className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-medium border transition cursor-pointer ${
               !importMode
                 ? 'bg-[var(--accent-solid)] text-white border-transparent'
                 : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
             }`}
           >
-            Nueva Bóveda
+            {t('onboarding.tabNewVault')}
           </button>
           <button
             type="button"
@@ -93,13 +108,13 @@ export function OnboardingView({ initialImportMode = false, onComplete }: Props)
               setImportMode(true);
               setError(null);
             }}
-            className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-medium border transition ${
+            className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-medium border transition cursor-pointer ${
               importMode
                 ? 'bg-[var(--accent-solid)] text-white border-transparent'
                 : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
             }`}
           >
-            Restaurar .pqc-vault
+            {t('onboarding.tabRestoreVault')}
           </button>
         </div>
 
@@ -107,28 +122,28 @@ export function OnboardingView({ initialImportMode = false, onComplete }: Props)
           <RestoreBackupSection
             requireOverwriteConfirm={false}
             onRestored={onComplete}
-            submitLabel="Verificar firma e importar"
+            submitLabel={t('onboarding.restoreSubmit')}
           />
         ) : (
           <form onSubmit={handleCreate} className="space-y-3">
             <div>
               <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                Clave Maestra (solo tú la posees)
+                {t('onboarding.masterPasswordLabel')}
               </label>
               <div className="relative">
                 <input
                   type={showPwd ? 'text' : 'password'}
                   value={masterPassword}
                   onChange={(e) => setMasterPassword(e.target.value)}
-                  placeholder="Mínimo 10 caracteres robustos"
+                  placeholder={t('onboarding.masterPasswordPlaceholder')}
                   className="w-full px-3 py-2 pr-9 rounded-lg text-sm font-mono-secure bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:outline-none focus:border-[var(--accent-primary)]"
                   required
                 />
                 <button
                   type="button"
                   onClick={() => setShowPwd(!showPwd)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  title={showPwd ? 'Ocultar' : 'Mostrar'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  title={showPwd ? t('onboarding.hidePassword') : t('onboarding.showPassword')}
                 >
                   {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -143,13 +158,13 @@ export function OnboardingView({ initialImportMode = false, onComplete }: Props)
 
             <div>
               <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                Confirmar Clave Maestra
+                {t('onboarding.confirmPasswordLabel')}
               </label>
               <input
                 type={showPwd ? 'text' : 'password'}
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Repite tu clave maestra"
+                placeholder={t('onboarding.confirmPasswordPlaceholder')}
                 className="w-full px-3 py-2 rounded-lg text-sm font-mono-secure bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:outline-none focus:border-[var(--accent-primary)]"
                 required
               />
@@ -167,16 +182,15 @@ export function OnboardingView({ initialImportMode = false, onComplete }: Props)
               className="w-full py-2.5 px-4 rounded-xl bg-[var(--accent-solid)] hover:opacity-95 text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
             >
               <KeyRound className="w-4 h-4" />
-              {loading
-                ? 'Generando llaves ML-KEM-1024 / ML-DSA-87...'
-                : 'Crear Bóveda Poscuántica'}
+              {loading ? t('onboarding.creatingKeys') : t('onboarding.createVaultBtn')}
             </button>
           </form>
         )}
       </div>
 
       <div className="pt-3 text-[11px] text-center text-[var(--text-secondary)]">
-        Cifrado 100% local · Sin servidores · Política <span className="font-mono-secure">connect-src &apos;none&apos;</span>
+        {t('onboarding.footerBeforePolicy')}{' '}
+        <span className="font-mono-secure">connect-src &apos;none&apos;</span>
       </div>
     </div>
   );

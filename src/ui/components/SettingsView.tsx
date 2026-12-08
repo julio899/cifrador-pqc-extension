@@ -10,13 +10,16 @@ import {
   Zap,
 } from 'lucide-react';
 import type { BackupFileEnvelope } from '../../crypto/vault-envelope.js';
+import { SUPPORTED_LANGUAGES } from '../../shared/i18n.js';
 import type {
+  AppLanguage,
   ExtensionSettings,
   ListDensity,
   ThemeMode,
   VaultStatusResponse,
 } from '../../shared/types.js';
 import { downloadBackupFile } from '../backup-io.js';
+import { useI18n } from '../i18n-context.js';
 import { callRpc } from '../rpc-client.js';
 import { RestoreBackupSection } from './RestoreBackupSection.js';
 
@@ -35,6 +38,7 @@ export function SettingsView({
   onStatusUpdated,
   onToast,
 }: Props) {
+  const { lang, setLanguage, t, formatError } = useI18n();
   const s = status.settings;
   const [currentPwd, setCurrentPwd] = useState('');
   const [newPwd, setNewPwd] = useState('');
@@ -56,20 +60,25 @@ export function SettingsView({
         patch,
       });
       onSettingsChanged(res.settings);
-      onToast('Configuración actualizada');
+      onToast(t('settings.toasts.updated'));
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Error guardando configuración');
+      onToast(formatError(err, 'settings.toasts.errSave'));
     }
+  }
+
+  async function handleLanguageChange(nextLang: AppLanguage) {
+    await setLanguage(nextLang);
+    onSettingsChanged({ ...s, language: nextLang });
   }
 
   async function handleRotateMaster(e: FormEvent) {
     e.preventDefault();
     if (newPwd.length < 10) {
-      onToast('La nueva Clave Maestra requiere mínimo 10 caracteres');
+      onToast(t('settings.toasts.errMinLength'));
       return;
     }
     if (newPwd !== confirmNewPwd) {
-      onToast('Las nuevas claves maestras no coinciden');
+      onToast(t('settings.toasts.errMismatch'));
       return;
     }
     setBusy(true);
@@ -83,9 +92,9 @@ export function SettingsView({
       setNewPwd('');
       setConfirmNewPwd('');
       onStatusUpdated(res.status);
-      onToast('Clave Maestra y Salt 256-bit rotados con éxito');
+      onToast(t('settings.toasts.rotatedSuccess'));
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Error rotando clave maestra');
+      onToast(formatError(err, 'settings.toasts.errRotate'));
     } finally {
       setBusy(false);
     }
@@ -102,9 +111,9 @@ export function SettingsView({
       });
       const filename = downloadBackupFile(res.backup);
       setBackupPwd('');
-      onToast(`Respaldo ${filename} firmado con ML-DSA-87 exportado`);
+      onToast(t('settings.toasts.exportedSuccess', { filename }));
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Error exportando respaldo');
+      onToast(formatError(err, 'settings.toasts.errExport'));
     } finally {
       setBusy(false);
     }
@@ -117,15 +126,15 @@ export function SettingsView({
         <div className="flex items-center gap-2">
           <Zap className="w-4 h-4 text-[var(--accent-primary)]" />
           <h2 className="font-display text-xs font-bold uppercase tracking-wider">
-            Autocompletado y Modo Auto
+            {t('settings.autofill.sectionTitle')}
           </h2>
         </div>
 
         <label className="flex items-start justify-between gap-3 cursor-pointer">
           <div>
-            <div className="text-xs font-semibold">Activar Modo Auto</div>
+            <div className="text-xs font-semibold">{t('settings.autofill.enableAutoTitle')}</div>
             <div className="text-[11px] text-[var(--text-secondary)]">
-              Completa automáticamente usuario y contraseña al detectar un portal guardado.
+              {t('settings.autofill.enableAutoDesc')}
             </div>
           </div>
           <input
@@ -138,9 +147,9 @@ export function SettingsView({
 
         <label className="flex items-start justify-between gap-3 cursor-pointer">
           <div>
-            <div className="text-xs font-semibold">Exigir HTTPS en Modo Auto</div>
+            <div className="text-xs font-semibold">{t('settings.autofill.strictHttpsTitle')}</div>
             <div className="text-[11px] text-[var(--text-secondary)]">
-              Bloquea el relleno automático en sitios HTTP no cifrados (salvo localhost).
+              {t('settings.autofill.strictHttpsDesc')}
             </div>
           </div>
           <input
@@ -153,9 +162,9 @@ export function SettingsView({
 
         <label className="flex items-start justify-between gap-3 cursor-pointer">
           <div>
-            <div className="text-xs font-semibold">Sugerir guardar claves nuevas</div>
+            <div className="text-xs font-semibold">{t('settings.autofill.promptSaveTitle')}</div>
             <div className="text-[11px] text-[var(--text-secondary)]">
-              Muestra aviso cifrado al iniciar sesión en un portal nuevo.
+              {t('settings.autofill.promptSaveDesc')}
             </div>
           </div>
           <input
@@ -172,14 +181,14 @@ export function SettingsView({
         <div className="flex items-center gap-2">
           <ShieldAlert className="w-4 h-4 text-[var(--accent-primary)]" />
           <h2 className="font-display text-xs font-bold uppercase tracking-wider">
-            Temporizadores de Seguridad
+            {t('settings.timers.sectionTitle')}
           </h2>
         </div>
 
         <div className="grid grid-cols-3 gap-2">
           <div>
             <label className="block text-[10px] text-[var(--text-secondary)] mb-1">
-              Auto-bloqueo
+              {t('settings.timers.autoLockLabel')}
             </label>
             <select
               value={s.autoLockMinutes}
@@ -190,13 +199,13 @@ export function SettingsView({
               <option value={5}>5 min</option>
               <option value={15}>15 min</option>
               <option value={30}>30 min</option>
-              <option value={0}>Manual</option>
+              <option value={0}>{t('settings.timers.manualOption')}</option>
             </select>
           </div>
 
           <div>
             <label className="block text-[10px] text-[var(--text-secondary)] mb-1">
-              Limpiar copia
+              {t('settings.timers.clearCopyLabel')}
             </label>
             <select
               value={s.clipboardClearSeconds}
@@ -206,13 +215,13 @@ export function SettingsView({
               <option value={15}>15 s</option>
               <option value={30}>30 s</option>
               <option value={60}>60 s</option>
-              <option value={0}>Nunca</option>
+              <option value={0}>{t('settings.timers.neverOption')}</option>
             </select>
           </div>
 
           <div>
             <label className="block text-[10px] text-[var(--text-secondary)] mb-1">
-              Ocultar ojo
+              {t('settings.timers.hideEyeLabel')}
             </label>
             <select
               value={s.revealTimeoutSeconds}
@@ -232,33 +241,54 @@ export function SettingsView({
         <div className="flex items-center gap-2">
           <Palette className="w-4 h-4 text-[var(--accent-primary)]" />
           <h2 className="font-display text-xs font-bold uppercase tracking-wider">
-            Personalización
+            {t('settings.customization.sectionTitle')}
           </h2>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-3 gap-2">
           <div>
-            <label className="block text-[10px] text-[var(--text-secondary)] mb-1">Tema</label>
+            <label className="block text-[10px] text-[var(--text-secondary)] mb-1">
+              {t('settings.customization.languageLabel')}
+            </label>
             <select
-              value={s.theme}
-              onChange={(e) => updateSetting({ theme: e.target.value as ThemeMode })}
-              className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)]"
+              value={lang}
+              onChange={(e) => handleLanguageChange(e.target.value as AppLanguage).catch(() => {})}
+              className="w-full px-2 py-1.5 rounded-lg text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)]"
             >
-              <option value="dark">Titanio Oscuro</option>
-              <option value="light">Porcelana Claro</option>
-              <option value="system">Sistema</option>
+              {SUPPORTED_LANGUAGES.map((item) => (
+                <option key={item.code} value={item.code}>
+                  {item.label}
+                </option>
+              ))}
             </select>
           </div>
 
           <div>
-            <label className="block text-[10px] text-[var(--text-secondary)] mb-1">Densidad</label>
+            <label className="block text-[10px] text-[var(--text-secondary)] mb-1">
+              {t('settings.customization.themeLabel')}
+            </label>
+            <select
+              value={s.theme}
+              onChange={(e) => updateSetting({ theme: e.target.value as ThemeMode })}
+              className="w-full px-2 py-1.5 rounded-lg text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)]"
+            >
+              <option value="dark">{t('settings.customization.themeDark')}</option>
+              <option value="light">{t('settings.customization.themeLight')}</option>
+              <option value="system">{t('settings.customization.themeSystem')}</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] text-[var(--text-secondary)] mb-1">
+              {t('settings.customization.densityLabel')}
+            </label>
             <select
               value={s.density}
               onChange={(e) => updateSetting({ density: e.target.value as ListDensity })}
-              className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)]"
+              className="w-full px-2 py-1.5 rounded-lg text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)]"
             >
-              <option value="comfortable">Cómoda</option>
-              <option value="compact">Compacta</option>
+              <option value="comfortable">{t('settings.customization.densityComfortable')}</option>
+              <option value="compact">{t('settings.customization.densityCompact')}</option>
             </select>
           </div>
         </div>
@@ -269,7 +299,7 @@ export function SettingsView({
         <div className="flex items-center gap-2">
           <KeyRound className="w-4 h-4 text-[var(--accent-primary)]" />
           <h2 className="font-display text-xs font-bold uppercase tracking-wider">
-            Rotar Clave Maestra y Salt
+            {t('settings.rotate.sectionTitle')}
           </h2>
         </div>
 
@@ -278,7 +308,7 @@ export function SettingsView({
             type="password"
             value={currentPwd}
             onChange={(e) => setCurrentPwd(e.target.value)}
-            placeholder="Clave Maestra actual"
+            placeholder={t('settings.rotate.currentPlaceholder')}
             className="w-full px-2.5 py-1.5 rounded-lg text-xs font-mono-secure bg-[var(--bg-base)] border border-[var(--border-subtle)]"
             required
           />
@@ -286,7 +316,7 @@ export function SettingsView({
             type="password"
             value={newPwd}
             onChange={(e) => setNewPwd(e.target.value)}
-            placeholder="Nueva Clave Maestra (mín. 10 caracteres)"
+            placeholder={t('settings.rotate.newPlaceholder')}
             className="w-full px-2.5 py-1.5 rounded-lg text-xs font-mono-secure bg-[var(--bg-base)] border border-[var(--border-subtle)]"
             required
           />
@@ -294,7 +324,7 @@ export function SettingsView({
             type="password"
             value={confirmNewPwd}
             onChange={(e) => setConfirmNewPwd(e.target.value)}
-            placeholder="Confirmar nueva Clave Maestra"
+            placeholder={t('settings.rotate.confirmPlaceholder')}
             className="w-full px-2.5 py-1.5 rounded-lg text-xs font-mono-secure bg-[var(--bg-base)] border border-[var(--border-subtle)]"
             required
           />
@@ -304,7 +334,7 @@ export function SettingsView({
             className="w-full py-1.5 px-3 rounded-lg text-xs font-semibold bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
-            Regenerar Salt 256-bit y Re-envolver Llaves
+            {t('settings.rotate.submitBtn')}
           </button>
         </form>
       </section>
@@ -321,20 +351,20 @@ export function SettingsView({
         <div className="flex items-center gap-2">
           <Download className="w-4 h-4 text-[var(--accent-primary)]" />
           <h2 className="font-display text-xs font-bold uppercase tracking-wider">
-            Respaldo Cifrado (.pqc-vault)
+            {t('settings.backup.sectionTitle')}
           </h2>
         </div>
 
         <div className="space-y-1.5">
           <div className="text-[11px] text-[var(--text-secondary)]">
-            Exportar copia firmada con ML-DSA-87 para guardar en tu equipo:
+            {t('settings.backup.exportDesc')}
           </div>
           <form onSubmit={handleExportBackup} className="flex gap-2">
             <input
               type="password"
               value={backupPwd}
               onChange={(e) => setBackupPwd(e.target.value)}
-              placeholder="Confirma Clave Maestra"
+              placeholder={t('settings.backup.confirmMasterPlaceholder')}
               className="flex-1 px-2.5 py-1.5 rounded-lg text-xs font-mono-secure bg-[var(--bg-base)] border border-[var(--border-subtle)]"
               required
             />
@@ -343,7 +373,7 @@ export function SettingsView({
               disabled={busy}
               className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-solid)] text-white cursor-pointer"
             >
-              Exportar
+              {t('settings.backup.exportBtn')}
             </button>
           </form>
         </div>
@@ -351,14 +381,14 @@ export function SettingsView({
         <div className="pt-2.5 border-t border-[var(--border-subtle)] space-y-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold">
             <Upload className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-            Restaurar desde archivo .pqc-vault
+            {t('settings.backup.restoreTitle')}
           </div>
           <RestoreBackupSection
             requireOverwriteConfirm
-            submitLabel="Restaurar respaldo cifrado"
+            submitLabel={t('settings.backup.restoreSubmit')}
             onRestored={(nextStatus) => {
               onStatusUpdated(nextStatus);
-              onToast('Respaldo .pqc-vault verificado y restaurado');
+              onToast(t('settings.toasts.restoredSuccess'));
             }}
           />
         </div>
@@ -369,18 +399,30 @@ export function SettingsView({
         <section className="rounded-xl p-3.5 bg-[var(--bg-surface)] border border-[var(--status-verified)]/40 space-y-1.5 text-[11px]">
           <div className="flex items-center gap-1.5 font-display font-bold text-[var(--status-verified)]">
             <ShieldCheck className="w-4 h-4" />
-            Auditoría Activa · {status.cryptoAudit.suite}
+            {t('settings.audit.activeTitle', { suite: status.cryptoAudit.suite })}
           </div>
           <div className="text-[var(--text-secondary)] font-mono-secure space-y-0.5">
-            <div>KEM: {status.cryptoAudit.kem}</div>
-            <div>FIRMA: {status.cryptoAudit.signature}</div>
-            <div>AEAD: {status.cryptoAudit.aead}</div>
-            <div>KDF: {status.cryptoAudit.kdf}</div>
-            <div>SALT ID: {status.cryptoAudit.saltPreviewHex}… (256-bit)</div>
-            <div className="truncate">
-              FP SHA-384: {status.cryptoAudit.fingerprintSha384.slice(0, 32)}…
+            <div>
+              {t('settings.audit.kemLabel')} {status.cryptoAudit.kem}
             </div>
-            <div>VERSIÓN ANTI-ROLLBACK: #{status.cryptoAudit.monotonicCounter}</div>
+            <div>
+              {t('settings.audit.signatureLabel')} {status.cryptoAudit.signature}
+            </div>
+            <div>
+              {t('settings.audit.aeadLabel')} {status.cryptoAudit.aead}
+            </div>
+            <div>
+              {t('settings.audit.kdfLabel')} {status.cryptoAudit.kdf}
+            </div>
+            <div>
+              {t('settings.audit.saltIdLabel')} {status.cryptoAudit.saltPreviewHex}… (256-bit)
+            </div>
+            <div className="truncate">
+              {t('settings.audit.fpLabel')} {status.cryptoAudit.fingerprintSha384.slice(0, 32)}…
+            </div>
+            <div>
+              {t('settings.audit.antiRollbackLabel')} #{status.cryptoAudit.monotonicCounter}
+            </div>
           </div>
         </section>
       )}

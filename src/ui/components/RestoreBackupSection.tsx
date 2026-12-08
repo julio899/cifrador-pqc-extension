@@ -7,6 +7,7 @@ import {
   openRestoreInOptionsPage,
   parseBackupFileText,
 } from '../backup-io.js';
+import { useI18n } from '../i18n-context.js';
 import { RpcError, callRpc } from '../rpc-client.js';
 
 interface Props {
@@ -20,10 +21,11 @@ interface Props {
 export function RestoreBackupSection({
   requireOverwriteConfirm,
   disabled = false,
-  submitLabel = 'Verificar firma e importar',
+  submitLabel,
   onRestored,
   onLockedUntil,
 }: Props) {
+  const { t, formatError } = useI18n();
   const [backupFile, setBackupFile] = useState<BackupFileEnvelope | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
   const [masterPassword, setMasterPassword] = useState('');
@@ -38,8 +40,7 @@ export function RestoreBackupSection({
     return (
       <div className="space-y-2">
         <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
-          Para evitar que Chrome cierre la ventana emergente al abrir el explorador de archivos,
-          la restauración se realiza en la vista completa.
+          {t('restore.fullViewNotice')}
         </p>
         <button
           type="button"
@@ -49,7 +50,7 @@ export function RestoreBackupSection({
           className="w-full py-2 px-3 rounded-lg text-xs font-semibold bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] flex items-center justify-center gap-1.5 cursor-pointer"
         >
           <ExternalLink className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-          Abrir restaurador de respaldo .pqc-vault
+          {t('restore.openRestorerBtn')}
         </button>
       </div>
     );
@@ -59,11 +60,11 @@ export function RestoreBackupSection({
     e.preventDefault();
     if (disabled || busy) return;
     if (!backupFile) {
-      setError('Selecciona un archivo .pqc-vault primero.');
+      setError(t('restore.errSelectFileFirst'));
       return;
     }
     if (requireOverwriteConfirm && !confirmOverwrite) {
-      setError('Confirma que deseas reemplazar la bóveda local actual.');
+      setError(t('restore.errConfirmOverwrite'));
       return;
     }
     setBusy(true);
@@ -85,7 +86,7 @@ export function RestoreBackupSection({
       if (err instanceof RpcError && err.lockedUntil) {
         onLockedUntil?.(err.lockedUntil);
       }
-      setError(err instanceof Error ? err.message : 'Error importando respaldo');
+      setError(formatError(err, 'restore.errImportFallback'));
     } finally {
       setBusy(false);
     }
@@ -96,7 +97,7 @@ export function RestoreBackupSection({
       <label className="flex items-center gap-2 p-2.5 rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-base)] cursor-pointer text-xs text-[var(--text-secondary)] hover:border-[var(--accent-primary)]">
         <Upload className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
         <span className="truncate">
-          {fileName ? `${fileName} (ML-DSA-87 listo)` : 'Seleccionar archivo .pqc-vault'}
+          {fileName ? t('restore.fileReady', { fileName }) : t('restore.selectFilePrompt')}
         </span>
         <input
           type="file"
@@ -113,7 +114,7 @@ export function RestoreBackupSection({
             } catch (err) {
               setBackupFile(null);
               setFileName(null);
-              setError(err instanceof Error ? err.message : 'Archivo de respaldo inválido');
+              setError(formatError(err, 'restore.errInvalidFileFallback'));
             }
           }}
         />
@@ -124,7 +125,7 @@ export function RestoreBackupSection({
           type={showPwd ? 'text' : 'password'}
           value={masterPassword}
           onChange={(e) => setMasterPassword(e.target.value)}
-          placeholder="Clave Maestra del respaldo"
+          placeholder={t('restore.masterPasswordPlaceholder')}
           className="w-full px-3 py-2 pr-9 rounded-lg text-xs font-mono-secure bg-[var(--bg-base)] border border-[var(--border-subtle)] focus:outline-none focus:border-[var(--accent-primary)]"
           required
         />
@@ -132,7 +133,7 @@ export function RestoreBackupSection({
           type="button"
           onClick={() => setShowPwd(!showPwd)}
           className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-          title={showPwd ? 'Ocultar' : 'Mostrar'}
+          title={showPwd ? t('restore.hidePassword') : t('restore.showPassword')}
         >
           {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
         </button>
@@ -146,9 +147,7 @@ export function RestoreBackupSection({
             onChange={(e) => setConfirmOverwrite(e.target.checked)}
             className="mt-0.5 accent-[var(--accent-primary)]"
           />
-          <span>
-            Entiendo que al restaurar este respaldo se reemplazará la bóveda local actual.
-          </span>
+          <span>{t('restore.overwriteConfirmLabel')}</span>
         </label>
       )}
 
@@ -164,7 +163,7 @@ export function RestoreBackupSection({
         className="w-full py-2 px-3 rounded-lg text-xs font-semibold bg-[var(--accent-solid)] hover:opacity-95 text-white flex items-center justify-center gap-1.5 disabled:opacity-60 cursor-pointer"
       >
         <KeyRound className="w-3.5 h-3.5" />
-        {busy ? 'Verificando ML-DSA-87 y descifrando...' : submitLabel}
+        {busy ? t('restore.verifyingAndDecrypting') : (submitLabel ?? t('restore.defaultSubmit'))}
       </button>
     </form>
   );

@@ -5,6 +5,7 @@ import {
   generateSecurePassword,
 } from '../../crypto/password-generator.js';
 import { canonicalizeOrigin } from '../../crypto/encoding.js';
+import { useI18n } from '../i18n-context.js';
 import { callRpc, copySecretWithAutoClear } from '../rpc-client.js';
 
 export interface CredentialDraft {
@@ -33,6 +34,7 @@ export function CredentialModal({
   onSaved,
   onToast,
 }: Props) {
+  const { lang, t, formatError } = useI18n();
   const [portalName, setPortalName] = useState(initial.portalName);
   const [loginUrl, setLoginUrl] = useState(initial.loginUrl);
   const [username, setUsername] = useState(initial.username);
@@ -71,7 +73,7 @@ export function CredentialModal({
   async function handleCopyPassword() {
     if (!password) return;
     try {
-      const msg = await copySecretWithAutoClear(password, clipboardClearSeconds);
+      const msg = await copySecretWithAutoClear(password, clipboardClearSeconds, lang);
       setCopied(true);
       onToast?.(msg);
       if (copyTimerRef.current) {
@@ -81,7 +83,7 @@ export function CredentialModal({
         setCopied(false);
       }, 2000);
     } catch (err) {
-      onToast?.(err instanceof Error ? err.message : 'No se pudo copiar al portapapeles');
+      onToast?.(formatError(err, 'credentialModal.errCopyFallback'));
     }
   }
 
@@ -92,7 +94,7 @@ export function CredentialModal({
     try {
       canonicalOrigin = canonicalizeOrigin(loginUrl || initial.origin);
     } catch {
-      setError('Introduce una URL o dominio válido (ej. https://portal.com).');
+      setError(t('credentialModal.errInvalidUrl'));
       return;
     }
 
@@ -113,7 +115,7 @@ export function CredentialModal({
       });
       onSaved();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo cifrar la credencial');
+      setError(formatError(err, 'credentialModal.errSaveFallback'));
     } finally {
       setSaving(false);
     }
@@ -124,7 +126,7 @@ export function CredentialModal({
       <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
           <h2 className="font-display text-sm font-bold">
-            {initial.id ? 'Editar Portal Cifrado' : 'Nuevo Portal Cifrado'}
+            {initial.id ? t('credentialModal.titleEdit') : t('credentialModal.titleNew')}
           </h2>
           <button
             type="button"
@@ -138,13 +140,13 @@ export function CredentialModal({
         <form onSubmit={handleSubmit} className="p-4 space-y-3 max-h-[460px] overflow-y-auto">
           <div>
             <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-              URL o Dominio del Portal
+              {t('credentialModal.urlLabel')}
             </label>
             <input
               type="text"
               value={loginUrl}
               onChange={(e) => setLoginUrl(e.target.value)}
-              placeholder="https://github.com/login"
+              placeholder={t('credentialModal.urlPlaceholder')}
               className="w-full px-3 py-2 rounded-lg text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] focus:outline-none focus:border-[var(--accent-primary)]"
               required
             />
@@ -152,26 +154,26 @@ export function CredentialModal({
 
           <div>
             <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-              Nombre del Portal
+              {t('credentialModal.nameLabel')}
             </label>
             <input
               type="text"
               value={portalName}
               onChange={(e) => setPortalName(e.target.value)}
-              placeholder="GitHub Corporativo"
+              placeholder={t('credentialModal.namePlaceholder')}
               className="w-full px-3 py-2 rounded-lg text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] focus:outline-none focus:border-[var(--accent-primary)]"
             />
           </div>
 
           <div>
             <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-              Usuario o Correo
+              {t('credentialModal.userLabel')}
             </label>
             <input
               type="text"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              placeholder="usuario@empresa.com"
+              placeholder={t('credentialModal.userPlaceholder')}
               className="w-full px-3 py-2 rounded-lg text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] focus:outline-none focus:border-[var(--accent-primary)]"
               required
             />
@@ -180,7 +182,7 @@ export function CredentialModal({
           <div>
             <div className="flex items-center justify-between mb-1">
               <label className="text-xs font-medium text-[var(--text-secondary)]">
-                Contraseña ({entropy} bits)
+                {t('credentialModal.passwordLabel', { bits: entropy })}
               </label>
               <button
                 type="button"
@@ -188,7 +190,7 @@ export function CredentialModal({
                 className="flex items-center gap-1 text-[11px] font-medium text-[var(--accent-primary)] hover:underline cursor-pointer"
               >
                 <Dices className="w-3.5 h-3.5" />
-                Generar CSPRNG
+                {t('credentialModal.generateCsprng')}
               </button>
             </div>
             <div className="flex items-center gap-1.5">
@@ -200,15 +202,15 @@ export function CredentialModal({
                     setPassword(e.target.value);
                     setCopied(false);
                   }}
-                  placeholder="Contraseña secreta"
+                  placeholder={t('credentialModal.passwordPlaceholder')}
                   className="w-full px-3 py-2 pr-9 rounded-lg text-xs font-mono-secure bg-[var(--bg-base)] border border-[var(--border-subtle)] focus:outline-none focus:border-[var(--accent-primary)]"
                   required
                 />
                 <button
                   type="button"
                   onClick={() => setShowPwd(!showPwd)}
-                  aria-label={showPwd ? 'Ocultar clave' : 'Mostrar clave'}
-                  title={showPwd ? 'Ocultar clave' : 'Mostrar clave'}
+                  aria-label={showPwd ? t('credentialModal.hidePassword') : t('credentialModal.showPassword')}
+                  title={showPwd ? t('credentialModal.hidePassword') : t('credentialModal.showPassword')}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -218,8 +220,8 @@ export function CredentialModal({
                 type="button"
                 onClick={handleCopyPassword}
                 disabled={!password}
-                aria-label="Copiar clave generada"
-                title="Copiar clave al portapapeles"
+                aria-label={t('credentialModal.copyGeneratedAria')}
+                title={t('credentialModal.copyPasswordTitle')}
                 className={`p-2 rounded-lg border transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                   copied
                     ? 'border-emerald-500/40 bg-emerald-500/10 text-[var(--status-verified)]'
@@ -233,13 +235,13 @@ export function CredentialModal({
 
           <div>
             <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-              Notas (opcional)
+              {t('credentialModal.notesLabel')}
             </label>
             <textarea
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Detalles adicionales cifrados con ML-KEM-1024..."
+              placeholder={t('credentialModal.notesPlaceholder')}
               className="w-full px-3 py-1.5 rounded-lg text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] focus:outline-none focus:border-[var(--accent-primary)] resize-none"
             />
           </div>
@@ -251,7 +253,7 @@ export function CredentialModal({
               onChange={(e) => setAutoFillPreferred(e.target.checked)}
               className="accent-[var(--accent-primary)]"
             />
-            Cuenta prioritaria para autocompletado en este portal
+            {t('credentialModal.preferredAutofillLabel')}
           </label>
 
           {error && (
@@ -266,14 +268,14 @@ export function CredentialModal({
               onClick={onClose}
               className="px-3 py-2 rounded-lg text-xs border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
             >
-              Cancelar
+              {t('credentialModal.cancelBtn')}
             </button>
             <button
               type="submit"
               disabled={saving}
               className="px-4 py-2 rounded-lg text-xs font-semibold bg-[var(--accent-solid)] text-white hover:opacity-95 disabled:opacity-60 cursor-pointer"
             >
-              {saving ? 'Cifrando ML-KEM-1024...' : 'Guardar Cifrado'}
+              {saving ? t('credentialModal.savingBtn') : t('credentialModal.saveBtn')}
             </button>
           </div>
         </form>

@@ -19,6 +19,11 @@ import {
   Trash2,
 } from 'lucide-react';
 import { formatArmoredSignedMessage } from '../../crypto/signed-notes.js';
+import {
+  formatDateTime,
+  translateSystemMessage,
+  type TranslationKey,
+} from '../../shared/i18n.js';
 import type {
   ExtensionSettings,
   NoteCategory,
@@ -26,6 +31,7 @@ import type {
   RevealedNote,
   SignedMessageVerificationResult,
 } from '../../shared/types.js';
+import { useI18n } from '../i18n-context.js';
 import { downloadArmoredSignedNote, downloadJsonSignedNote } from '../note-io.js';
 import { callRpc, copySecretWithAutoClear } from '../rpc-client.js';
 
@@ -39,12 +45,12 @@ interface Props {
 type PanelMode = 'view' | 'edit' | 'verify';
 type FilterScope = 'all' | 'pinned' | NoteCategory;
 
-const CATEGORY_LABELS: Record<NoteCategory, string> = {
-  general: 'General',
-  seed: 'Semilla',
-  apikey: 'API Key',
-  'signed-message': 'Mensaje',
-  personal: 'Personal',
+const CATEGORY_LABEL_KEYS: Record<NoteCategory, TranslationKey> = {
+  general: 'notes.categories.general',
+  seed: 'notes.categories.seed',
+  apikey: 'notes.categories.apikey',
+  'signed-message': 'notes.categories.signed-message',
+  personal: 'notes.categories.personal',
 };
 
 const CATEGORY_OPTIONS: NoteCategory[] = [
@@ -55,6 +61,16 @@ const CATEGORY_OPTIONS: NoteCategory[] = [
   'personal',
 ];
 
+const FILTER_SCOPE_KEYS: Array<[FilterScope, TranslationKey]> = [
+  ['all', 'notes.filters.all'],
+  ['pinned', 'notes.filters.pinned'],
+  ['signed-message', 'notes.categories.signed-message'],
+  ['seed', 'notes.categories.seed'],
+  ['apikey', 'notes.categories.apikey'],
+  ['personal', 'notes.categories.personal'],
+  ['general', 'notes.categories.general'],
+];
+
 const MASKED_LINES = [
   '••••••••••••••••••••••••••••••••',
   '••••••••••••••••••••••••••••',
@@ -62,6 +78,7 @@ const MASKED_LINES = [
 ];
 
 export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
+  const { lang, t, formatError } = useI18n();
   const [mode, setMode] = useState<PanelMode>(() => (notes.length > 0 ? 'view' : 'edit'));
   const [selectedId, setSelectedId] = useState<string | null>(() => notes[0]?.id ?? null);
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -194,10 +211,10 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
       const revealed = await fetchRevealedNote(selectedSummary.id);
       startRevealCountdown(revealed);
       if (!revealed.signatureValid) {
-        onToast('Advertencia: la firma ML-DSA-87 de esta nota no coincide');
+        onToast(t('notes.viewer.warnInvalidSignature'));
       }
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Error descifrando nota');
+      onToast(formatError(err, 'notes.viewer.errDecryptFallback'));
     } finally {
       setBusy(false);
     }
@@ -240,7 +257,7 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
       setPinnedInput(data.pinned);
       setMode('edit');
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'No se pudo cargar la nota para editar');
+      onToast(formatError(err, 'notes.editor.errLoadEdit'));
     } finally {
       setBusy(false);
     }
@@ -257,11 +274,11 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
     e.preventDefault();
     const cleanTitle = titleInput.replace(/[\r\n]+/g, ' ').trim();
     if (!cleanTitle) {
-      onToast('Introduce un título para la nota');
+      onToast(t('notes.editor.errEmptyTitle'));
       return;
     }
     if (!contentInput.trim()) {
-      onToast('Introduce el contenido del mensaje');
+      onToast(t('notes.editor.errEmptyContent'));
       return;
     }
 
@@ -281,9 +298,9 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
       await onRefresh();
       setSelectedId(res.savedId);
       setMode('view');
-      onToast('Nota firmada con ML-DSA-87 y cifrada con ML-KEM-1024');
+      onToast(t('notes.editor.toastSaved'));
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Error guardando nota cifrada');
+      onToast(formatError(err, 'notes.editor.errSaveFallback'));
     } finally {
       setBusy(false);
     }
@@ -294,7 +311,7 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
       await callRpc({ type: 'NOTE_TOGGLE_PIN', id });
       await onRefresh();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'No se pudo actualizar el fijado');
+      onToast(formatError(err, 'notes.viewer.errPinFallback'));
     }
   }
 
@@ -305,9 +322,9 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
       clearRevealState();
       setConfirmDeleteId(null);
       await onRefresh();
-      onToast('Nota eliminada y bóveda re-firmada con ML-DSA-87');
+      onToast(t('notes.viewer.toastDeleted'));
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Error eliminando nota');
+      onToast(formatError(err, 'notes.viewer.errDeleteFallback'));
     } finally {
       setBusy(false);
     }
@@ -335,11 +352,11 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
     try {
       const data = await getEnvelopeForSelected();
       if (!data) return;
-      const msg = await copySecretWithAutoClear(data.content, settings.clipboardClearSeconds);
+      const msg = await copySecretWithAutoClear(data.content, settings.clipboardClearSeconds, lang);
       markCopied('content');
       onToast(msg);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'No se pudo copiar el contenido');
+      onToast(formatError(err, 'notes.viewer.errCopyContent'));
     }
   }
 
@@ -351,9 +368,9 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
       const armored = formatArmoredSignedMessage(data.signedEnvelope);
       await navigator.clipboard.writeText(armored);
       markCopied('signed');
-      onToast('Mensaje firmado ML-DSA-87 copiado al portapapeles');
+      onToast(t('notes.viewer.toastSignedCopied'));
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'No se pudo copiar el bloque firmado');
+      onToast(formatError(err, 'notes.viewer.errCopySigned'));
     }
   }
 
@@ -366,16 +383,16 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
         kind === 'txt'
           ? downloadArmoredSignedNote(data.signedEnvelope)
           : downloadJsonSignedNote(data.signedEnvelope);
-      onToast(`Descargado ${filename}`);
+      onToast(t('notes.viewer.toastDownloaded', { filename }));
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'No se pudo descargar el mensaje firmado');
+      onToast(formatError(err, 'notes.viewer.errDownload'));
     }
   }
 
   async function handleVerifyMessage(e: FormEvent) {
     e.preventDefault();
     if (!verifyInput.trim()) {
-      onToast('Pega un mensaje firmado o JSON .pqc-note.json');
+      onToast(t('notes.verifier.errEmptyVerify'));
       return;
     }
     setBusy(true);
@@ -386,7 +403,7 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
       });
       setVerifyResult(res.verification);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Error verificando firma');
+      onToast(formatError(err, 'notes.verifier.errVerifyFallback'));
     } finally {
       setBusy(false);
     }
@@ -409,13 +426,13 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
             }`}
           >
             <Plus className="w-3.5 h-3.5" />
-            Nueva
+            {t('notes.toolbar.newBtn')}
           </button>
 
           <button
             type="button"
             onClick={openVerifier}
-            title="Verificar firma ML-DSA-87"
+            title={t('notes.toolbar.verifyTitle')}
             className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer ${
               mode === 'verify'
                 ? 'bg-[var(--accent-solid)] text-white'
@@ -423,7 +440,7 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
             }`}
           >
             <FileCheck2 className="w-3.5 h-3.5" />
-            Verificar
+            {t('notes.toolbar.verifyBtn')}
           </button>
         </div>
 
@@ -433,14 +450,16 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
             type="button"
             onClick={() => setDropdownOpen((open) => !open)}
             aria-expanded={dropdownOpen}
-            aria-label="Seleccionar nota guardada"
+            aria-label={t('notes.toolbar.selectSavedAria')}
             className="max-w-[190px] px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-[var(--bg-base)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)] flex items-center gap-1.5 transition cursor-pointer"
           >
             {selectedSummary?.pinned && (
               <Star className="w-3 h-3 shrink-0 text-amber-400 fill-amber-400" />
             )}
             <span className="truncate">
-              {selectedSummary ? selectedSummary.title : `Notas (${notes.length})`}
+              {selectedSummary
+                ? selectedSummary.title
+                : t('notes.toolbar.notesCount', { count: notes.length })}
             </span>
             <span className="text-[10px] font-mono-secure text-[var(--text-secondary)] shrink-0">
               ({notes.length})
@@ -460,23 +479,13 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Filtrar títulos guardados..."
+                  placeholder={t('notes.toolbar.filterPlaceholder')}
                   className="w-full pl-8 pr-2.5 py-1.5 rounded-lg text-[11px] bg-[var(--bg-base)] border border-[var(--border-subtle)] focus:outline-none focus:border-[var(--accent-primary)]"
                 />
               </div>
 
               <div className="flex flex-wrap gap-1">
-                {(
-                  [
-                    ['all', 'Todas'],
-                    ['pinned', '★ Fijadas'],
-                    ['signed-message', 'Mensaje'],
-                    ['seed', 'Semilla'],
-                    ['apikey', 'API Key'],
-                    ['personal', 'Personal'],
-                    ['general', 'General'],
-                  ] as Array<[FilterScope, string]>
-                ).map(([scope, label]) => (
+                {FILTER_SCOPE_KEYS.map(([scope, labelKey]) => (
                   <button
                     key={scope}
                     type="button"
@@ -487,7 +496,7 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                         : 'bg-[var(--bg-base)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    {label}
+                    {t(labelKey)}
                   </button>
                 ))}
               </div>
@@ -496,8 +505,8 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                 {filteredDropdownNotes.length === 0 ? (
                   <div className="py-4 text-center text-[11px] text-[var(--text-secondary)]">
                     {notes.length === 0
-                      ? 'No hay notas cifradas guardadas'
-                      : 'Ningún título coincide con el filtro'}
+                      ? t('notes.toolbar.emptySaved')
+                      : t('notes.toolbar.emptyFilter')}
                   </div>
                 ) : (
                   filteredDropdownNotes.map((item) => {
@@ -523,8 +532,8 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                             </span>
                           </div>
                           <div className="text-[10px] text-[var(--text-secondary)] truncate">
-                            {CATEGORY_LABELS[item.category]} ·{' '}
-                            {new Date(item.updatedAt).toLocaleDateString()}
+                            {t(CATEGORY_LABEL_KEYS[item.category])} ·{' '}
+                            {formatDateTime(item.updatedAt, lang, false)}
                           </div>
                         </div>
                         <Lock className="w-3 h-3 shrink-0 text-[var(--text-secondary)] opacity-75" />
@@ -549,13 +558,13 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
               <div className="flex items-center gap-1.5">
                 <FileSignature className="w-4 h-4 text-[var(--accent-primary)]" />
                 <h2 className="font-display text-xs font-bold">
-                  {editingId ? 'Editar y Re-firmar Nota' : 'Nueva Nota / Mensaje Firmado'}
+                  {editingId ? t('notes.editor.titleEdit') : t('notes.editor.titleNew')}
                 </h2>
               </div>
               <button
                 type="button"
                 onClick={() => setPinnedInput((p) => !p)}
-                title={pinnedInput ? 'Quitar fijado' : 'Fijar nota en el desplegable'}
+                title={pinnedInput ? t('notes.editor.unpinTitle') : t('notes.editor.pinTitle')}
                 className={`px-2 py-1 rounded-lg text-[10px] font-semibold border flex items-center gap-1 cursor-pointer transition ${
                   pinnedInput
                     ? 'border-amber-400/50 bg-amber-500/10 text-amber-400'
@@ -563,19 +572,19 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                 }`}
               >
                 <Star className={`w-3 h-3 ${pinnedInput ? 'fill-amber-400' : ''}`} />
-                {pinnedInput ? 'Fijada' : 'Fijar'}
+                {pinnedInput ? t('notes.editor.pinnedBtn') : t('notes.editor.pinBtn')}
               </button>
             </div>
 
             <div>
               <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                Título
+                {t('notes.editor.titleLabel')}
               </label>
               <input
                 type="text"
                 value={titleInput}
                 onChange={(e) => setTitleInput(e.target.value)}
-                placeholder="Ej. Frase de recuperación, Contrato firmado, API Prod..."
+                placeholder={t('notes.editor.titlePlaceholder')}
                 className="w-full px-3 py-2 rounded-lg text-xs bg-[var(--bg-base)] border border-[var(--border-subtle)] focus:outline-none focus:border-[var(--accent-primary)]"
                 required
               />
@@ -583,7 +592,7 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
 
             <div>
               <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                Etiqueta
+                {t('notes.editor.tagLabel')}
               </label>
               <div className="flex flex-wrap gap-1.5">
                 {CATEGORY_OPTIONS.map((cat) => (
@@ -597,7 +606,7 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                         : 'bg-[var(--bg-base)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    {CATEGORY_LABELS[cat]}
+                    {t(CATEGORY_LABEL_KEYS[cat])}
                   </button>
                 ))}
               </div>
@@ -606,17 +615,20 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="text-[11px] font-medium text-[var(--text-secondary)]">
-                  Contenido a cifrar y firmar
+                  {t('notes.editor.contentLabel')}
                 </label>
                 <span className="text-[10px] font-mono-secure text-[var(--text-secondary)]">
-                  {contentInput.length} car · {contentLinesCount} lín
+                  {t('notes.editor.statsCount', {
+                    chars: contentInput.length,
+                    lines: contentLinesCount,
+                  })}
                 </span>
               </div>
               <textarea
                 rows={7}
                 value={contentInput}
                 onChange={(e) => setContentInput(e.target.value)}
-                placeholder="Escribe el mensaje secreto, semilla o texto a firmar con ML-DSA-87..."
+                placeholder={t('notes.editor.contentLabel')}
                 className="w-full px-3 py-2 rounded-lg text-xs font-mono-secure bg-[var(--bg-base)] border border-[var(--border-subtle)] focus:outline-none focus:border-[var(--accent-primary)] resize-y leading-relaxed"
                 required
               />
@@ -624,9 +636,7 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
 
             <div className="text-[10px] text-[var(--text-secondary)] flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-[var(--status-verified)] shrink-0" />
-              <span>
-                Se firmará con ML-DSA-87 y se cifrará con ML-KEM-1024 + AES-256-GCM antes de guardar.
-              </span>
+              <span>{t('notes.editor.securityNotice')}</span>
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-1">
@@ -636,7 +646,7 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                   onClick={() => setMode('view')}
                   className="px-3 py-1.5 rounded-lg text-xs border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
-                  Cancelar
+                  {t('notes.editor.cancelBtn')}
                 </button>
               )}
               <button
@@ -645,7 +655,7 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                 className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-[var(--accent-solid)] text-white hover:opacity-95 disabled:opacity-60 flex items-center gap-1.5 cursor-pointer"
               >
                 <FileSignature className="w-3.5 h-3.5" />
-                {busy ? 'Firmando y cifrando…' : 'Firmar ML-DSA-87 y Guardar'}
+                {busy ? t('notes.editor.signingBtn') : t('notes.editor.signAndSaveBtn')}
               </button>
             </div>
           </form>
@@ -657,7 +667,7 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
               <div className="flex items-center gap-1.5">
                 <FileCheck2 className="w-4 h-4 text-[var(--accent-primary)]" />
                 <h2 className="font-display text-xs font-bold">
-                  Verificador Poscuántico ML-DSA-87
+                  {t('notes.verifier.title')}
                 </h2>
               </div>
               {notes.length > 0 && (
@@ -666,7 +676,7 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                   onClick={() => setMode('view')}
                   className="text-[11px] text-[var(--accent-primary)] hover:underline cursor-pointer"
                 >
-                  Volver a notas
+                  {t('notes.verifier.backToNotes')}
                 </button>
               )}
             </div>
@@ -679,7 +689,7 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                   setVerifyInput(e.target.value);
                   setVerifyResult(null);
                 }}
-                placeholder="Pega aquí un bloque -----BEGIN AEGIS PQC SIGNED MESSAGE----- o el contenido de un archivo .pqc-note.json"
+                placeholder={t('notes.verifier.placeholder')}
                 className="w-full px-3 py-2 rounded-lg text-[11px] font-mono-secure bg-[var(--bg-base)] border border-[var(--border-subtle)] focus:outline-none focus:border-[var(--accent-primary)] resize-y"
               />
 
@@ -694,7 +704,7 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                       }}
                       className="px-2 py-1.5 rounded-lg text-[10px] font-semibold bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
-                      Cargar nota activa
+                      {t('notes.verifier.loadActiveBtn')}
                     </button>
                   )}
                   {verifyInput && (
@@ -706,7 +716,7 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                       }}
                       className="px-2 py-1.5 rounded-lg text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
-                      Limpiar
+                      {t('notes.verifier.clearBtn')}
                     </button>
                   )}
                 </div>
@@ -716,7 +726,7 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                   disabled={busy}
                   className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-solid)] text-white hover:opacity-95 disabled:opacity-60 cursor-pointer"
                 >
-                  {busy ? 'Verificando…' : 'Verificar Firma ML-DSA-87'}
+                  {busy ? t('notes.verifier.verifyingBtn') : t('notes.verifier.verifySubmitBtn')}
                 </button>
               </div>
             </form>
@@ -741,13 +751,15 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                       <ShieldAlert className="w-4 h-4" />
                     )}
                     {verifyResult.valid
-                      ? 'Firma ML-DSA-87 Válida'
-                      : 'Firma ML-DSA-87 Inválida'}
+                      ? t('notes.verifier.validSignature')
+                      : t('notes.verifier.invalidSignature')}
                   </div>
 
                   {verifyResult.valid && (
                     <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-primary)]">
-                      {verifyResult.trustedOwnVault ? 'Firmado por esta bóveda' : 'Firmante externo'}
+                      {verifyResult.trustedOwnVault
+                        ? t('notes.verifier.ownVaultBadge')
+                        : t('notes.verifier.externalSignerBadge')}
                     </span>
                   )}
                 </div>
@@ -759,16 +771,18 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                     </div>
                     <div className="text-[10px] font-mono-secure text-[var(--text-secondary)] space-y-0.5">
                       <div>
-                        Fecha:{' '}
+                        {t('notes.verifier.dateLabel')}{' '}
                         {verifyResult.signedAt
-                          ? new Date(verifyResult.signedAt).toLocaleString()
+                          ? formatDateTime(verifyResult.signedAt, lang)
                           : '—'}
                       </div>
                       <div className="truncate">
-                        Firmante SHA-384: {verifyResult.signerDsaFingerprintSha384?.slice(0, 32)}…
+                        {t('notes.verifier.signerSha384Label')}{' '}
+                        {verifyResult.signerDsaFingerprintSha384?.slice(0, 32)}…
                       </div>
                       <div className="truncate">
-                        Digest SHA-384: {verifyResult.contentSha384?.slice(0, 32)}…
+                        {t('notes.verifier.digestSha384Label')}{' '}
+                        {verifyResult.contentSha384?.slice(0, 32)}…
                       </div>
                     </div>
                     <pre className="p-2 rounded-lg bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[11px] font-mono-secure whitespace-pre-wrap break-words max-h-40 overflow-y-auto">
@@ -776,7 +790,9 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                     </pre>
                   </div>
                 ) : (
-                  <div className="text-[11px] text-rose-400">{verifyResult.error}</div>
+                  <div className="text-[11px] text-rose-400">
+                    {verifyResult.error ? translateSystemMessage(verifyResult.error, lang) : ''}
+                  </div>
                 )}
               </div>
             )}
@@ -793,11 +809,11 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                     {selectedSummary.title}
                   </h2>
                   <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-sky-500/15 text-[var(--accent-primary)]">
-                    {CATEGORY_LABELS[selectedSummary.category]}
+                    {t(CATEGORY_LABEL_KEYS[selectedSummary.category])}
                   </span>
                 </div>
                 <div className="text-[10px] text-[var(--text-secondary)] flex items-center gap-1.5 flex-wrap">
-                  <span>{new Date(selectedSummary.updatedAt).toLocaleString()}</span>
+                  <span>{formatDateTime(selectedSummary.updatedAt, lang)}</span>
                   <span>·</span>
                   {isCurrentRevealed && revealedNote ? (
                     <span
@@ -809,8 +825,8 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                     >
                       <ShieldCheck className="w-3 h-3" />
                       {revealedNote.signatureValid
-                        ? 'Firma ML-DSA-87 Verificada'
-                        : 'Firma ML-DSA-87 Inválida'}
+                        ? t('notes.viewer.signatureVerified')
+                        : t('notes.viewer.signatureInvalid')}
                     </span>
                   ) : (
                     <span className="font-mono-secure">ML-KEM-1024 · AES-256-GCM</span>
@@ -822,7 +838,11 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                 <button
                   type="button"
                   onClick={() => handleTogglePin(selectedSummary.id)}
-                  title={selectedSummary.pinned ? 'Desfijar nota' : 'Fijar nota'}
+                  title={
+                    selectedSummary.pinned
+                      ? t('notes.viewer.unpinTitle')
+                      : t('notes.viewer.pinTitle')
+                  }
                   className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-amber-400 hover:bg-[var(--bg-elevated)] cursor-pointer"
                 >
                   <Star
@@ -835,7 +855,7 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                   type="button"
                   onClick={openEditForSelected}
                   disabled={busy}
-                  title="Editar y re-firmar nota"
+                  title={t('notes.viewer.editTitle')}
                   className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                 >
                   <Pencil className="w-3.5 h-3.5" />
@@ -847,13 +867,13 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                     disabled={busy}
                     className="px-2 py-1 rounded-md text-[10px] font-semibold bg-rose-600 text-white cursor-pointer"
                   >
-                    Confirmar
+                    {t('notes.viewer.confirmBtn')}
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={() => setConfirmDeleteId(selectedSummary.id)}
-                    title="Eliminar nota"
+                    title={t('notes.viewer.deleteTitle')}
                     className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-rose-400 hover:bg-[var(--bg-elevated)] cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -867,16 +887,20 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-mono-secure uppercase tracking-wider text-[var(--text-secondary)]">
                   {isCurrentRevealed
-                    ? `Contenido descifrado · Ocultando en ${revealSecondsLeft}s`
-                    : 'Contenido ofuscado · Pulsa el ojo para revelar'}
+                    ? t('notes.viewer.decryptedCountdown', { seconds: revealSecondsLeft })
+                    : t('notes.viewer.obfuscatedHint')}
                 </span>
 
                 <button
                   type="button"
                   onClick={handleToggleReveal}
                   disabled={busy}
-                  aria-label={isCurrentRevealed ? 'Ocultar nota' : 'Revelar nota'}
-                  title={isCurrentRevealed ? 'Ocultar nota' : 'Revelar nota'}
+                  aria-label={
+                    isCurrentRevealed ? t('notes.viewer.hideAria') : t('notes.viewer.revealAria')
+                  }
+                  title={
+                    isCurrentRevealed ? t('notes.viewer.hideAria') : t('notes.viewer.revealAria')
+                  }
                   className={`px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer ${
                     isCurrentRevealed
                       ? 'border-[var(--accent-primary)]/50 bg-[var(--accent-primary)]/10 text-[var(--accent-primary)]'
@@ -886,12 +910,12 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                   {isCurrentRevealed ? (
                     <>
                       <EyeOff className="w-3.5 h-3.5" />
-                      Ocultar
+                      {t('notes.viewer.hideBtn')}
                     </>
                   ) : (
                     <>
                       <Eye className="w-3.5 h-3.5" />
-                      Revelar
+                      {t('notes.viewer.revealBtn')}
                     </>
                   )}
                 </button>
@@ -947,7 +971,9 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                 ) : (
                   <Copy className="w-3.5 h-3.5" />
                 )}
-                {copiedAction === 'content' ? 'Copiado' : 'Copiar contenido'}
+                {copiedAction === 'content'
+                  ? t('notes.viewer.copiedBtn')
+                  : t('notes.viewer.copyContentBtn')}
               </button>
 
               <button
@@ -964,7 +990,9 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                 ) : (
                   <FileSignature className="w-3.5 h-3.5" />
                 )}
-                {copiedAction === 'signed' ? 'Firmado copiado' : 'Copiar firmado'}
+                {copiedAction === 'signed'
+                  ? t('notes.viewer.signedCopiedBtn')
+                  : t('notes.viewer.copySignedBtn')}
               </button>
 
               <button
@@ -973,7 +1001,7 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                 className="px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-base)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent-primary)] flex items-center justify-center gap-1.5 transition cursor-pointer"
               >
                 <FileText className="w-3.5 h-3.5" />
-                Descargar .txt
+                {t('notes.viewer.downloadTxtBtn')}
               </button>
 
               <button
@@ -982,7 +1010,7 @@ export function NotesView({ notes, settings, onRefresh, onToast }: Props) {
                 className="px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-base)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent-primary)] flex items-center justify-center gap-1.5 transition cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                Descargar .pqc-note
+                {t('notes.viewer.downloadJsonBtn')}
               </button>
             </div>
           </div>

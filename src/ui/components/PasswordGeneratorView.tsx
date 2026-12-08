@@ -5,6 +5,8 @@ import {
   generateSecurePassword,
   type PasswordGeneratorOptions,
 } from '../../crypto/password-generator.js';
+import type { TranslationKey } from '../../shared/i18n.js';
+import { useI18n } from '../i18n-context.js';
 import { copySecretWithAutoClear } from '../rpc-client.js';
 
 interface Props {
@@ -26,33 +28,33 @@ const QUICK_LENGTHS = [16, 24, 32, 48] as const;
 
 type CharsetToggleKey = 'uppercase' | 'lowercase' | 'numbers' | 'symbols';
 
-const CHARSET_TOGGLES: Array<{ key: CharsetToggleKey; label: string }> = [
-  { key: 'uppercase', label: 'Mayúsculas (A-Z)' },
-  { key: 'lowercase', label: 'Minúsculas (a-z)' },
-  { key: 'numbers', label: 'Números (0-9)' },
-  { key: 'symbols', label: 'Símbolos (!@#$)' },
+const CHARSET_TOGGLES: Array<{ key: CharsetToggleKey; labelKey: TranslationKey }> = [
+  { key: 'uppercase', labelKey: 'generator.charsetUppercase' },
+  { key: 'lowercase', labelKey: 'generator.charsetLowercase' },
+  { key: 'numbers', labelKey: 'generator.charsetNumbers' },
+  { key: 'symbols', labelKey: 'generator.charsetSymbols' },
 ];
 
 function describeEntropyStrength(entropy: number): {
-  label: string;
+  labelKey: TranslationKey;
   barClass: string;
   percent: number;
 } {
   const percent = Math.min(100, Math.max(15, Math.round((entropy / 160) * 100)));
   if (entropy >= 128) {
     return {
-      label: 'Fortaleza Poscuántica CNSA 2.0',
+      labelKey: 'generator.strengthPqc',
       barClass: 'bg-emerald-500',
       percent,
     };
   }
   if (entropy >= 80) {
-    return { label: 'Muy Fuerte', barClass: 'bg-sky-500', percent };
+    return { labelKey: 'generator.strengthVeryStrong', barClass: 'bg-sky-500', percent };
   }
   if (entropy >= 60) {
-    return { label: 'Aceptable', barClass: 'bg-amber-500', percent };
+    return { labelKey: 'generator.strengthAcceptable', barClass: 'bg-amber-500', percent };
   }
-  return { label: 'Moderada', barClass: 'bg-rose-500', percent };
+  return { labelKey: 'generator.strengthModerate', barClass: 'bg-rose-500', percent };
 }
 
 export function PasswordGeneratorView({
@@ -60,6 +62,7 @@ export function PasswordGeneratorView({
   onSaveAsCredential,
   onToast,
 }: Props) {
+  const { lang, t, formatError } = useI18n();
   const [options, setOptions] = useState<PasswordGeneratorOptions>(DEFAULT_OPTIONS);
   const [password, setPassword] = useState<string>(() =>
     generateSecurePassword(DEFAULT_OPTIONS),
@@ -86,7 +89,7 @@ export function PasswordGeneratorView({
     if (!checked) {
       const activeCount = CHARSET_TOGGLES.filter((item) => options[item.key]).length;
       if (activeCount <= 1) {
-        onToast('Mantén al menos un tipo de carácter activo');
+        onToast(t('generator.toastMinOneCharset'));
         return;
       }
     }
@@ -96,7 +99,7 @@ export function PasswordGeneratorView({
   async function handleCopy() {
     if (!password) return;
     try {
-      const message = await copySecretWithAutoClear(password, clipboardClearSeconds);
+      const message = await copySecretWithAutoClear(password, clipboardClearSeconds, lang);
       setCopied(true);
       onToast(message);
       if (copyTimerRef.current) {
@@ -106,7 +109,7 @@ export function PasswordGeneratorView({
         setCopied(false);
       }, 2000);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'No se pudo copiar al portapapeles');
+      onToast(formatError(err, 'generator.errCopyFallback'));
     }
   }
 
@@ -119,7 +122,7 @@ export function PasswordGeneratorView({
       <section className="rounded-xl p-3.5 bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <span className="font-display text-xs font-bold uppercase tracking-wider">
-            Contraseña Segura (CSPRNG)
+            {t('generator.title')}
           </span>
           <span className="text-[11px] font-mono-secure text-[var(--accent-primary)]">
             {entropy} bits
@@ -135,8 +138,8 @@ export function PasswordGeneratorView({
             <button
               type="button"
               onClick={() => updateAndRegenerate({})}
-              aria-label="Generar nueva contraseña"
-              title="Generar nueva contraseña"
+              aria-label={t('generator.regenerateLabel')}
+              title={t('generator.regenerateLabel')}
               className="p-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-base)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent-primary)] transition cursor-pointer"
             >
               <RefreshCw className="w-4 h-4" />
@@ -145,8 +148,8 @@ export function PasswordGeneratorView({
             <button
               type="button"
               onClick={handleCopy}
-              aria-label="Copiar contraseña generada"
-              title="Copiar contraseña al portapapeles"
+              aria-label={t('generator.copyAria')}
+              title={t('generator.copyTitle')}
               className={`px-2.5 py-2 rounded-lg border text-xs font-semibold flex items-center gap-1 transition cursor-pointer ${
                 copied
                   ? 'border-emerald-500/40 bg-emerald-500/10 text-[var(--status-verified)]'
@@ -154,7 +157,7 @@ export function PasswordGeneratorView({
               }`}
             >
               {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-              <span>{copied ? 'Copiado' : 'Copiar'}</span>
+              <span>{copied ? t('generator.copiedBtn') : t('generator.copyBtn')}</span>
             </button>
           </div>
         </div>
@@ -169,9 +172,9 @@ export function PasswordGeneratorView({
           <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
             <span className="flex items-center gap-1">
               <ShieldCheck className="w-3.5 h-3.5 text-[var(--status-verified)]" />
-              {strength.label}
+              {t(strength.labelKey)}
             </span>
-            <span>{options.length} caracteres</span>
+            <span>{t('generator.charsCount', { count: options.length })}</span>
           </div>
         </div>
       </section>
@@ -180,7 +183,7 @@ export function PasswordGeneratorView({
       <section className="rounded-xl p-3.5 bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-3">
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <label className="text-xs font-semibold">Longitud</label>
+            <label className="text-xs font-semibold">{t('generator.lengthLabel')}</label>
             <div className="flex items-center gap-1">
               {QUICK_LENGTHS.map((preset) => (
                 <button
@@ -221,13 +224,13 @@ export function PasswordGeneratorView({
                 onChange={(e) => handleCharsetToggle(item.key, e.target.checked)}
                 className="accent-[var(--accent-primary)]"
               />
-              <span>{item.label}</span>
+              <span>{t(item.labelKey)}</span>
             </label>
           ))}
         </div>
 
         <label className="flex items-center justify-between gap-2 pt-1 text-xs text-[var(--text-secondary)] cursor-pointer select-none">
-          <span>Evitar caracteres ambiguos (0/O, 1/l/I)</span>
+          <span>{t('generator.avoidAmbiguousLabel')}</span>
           <input
             type="checkbox"
             checked={options.avoidAmbiguous ?? true}
@@ -243,7 +246,7 @@ export function PasswordGeneratorView({
         className="w-full py-2.5 px-4 rounded-xl bg-[var(--bg-surface)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
       >
         <Plus className="w-4 h-4 text-[var(--accent-primary)]" />
-        Guardar en nuevo portal cifrado
+        {t('generator.saveInNewPortalBtn')}
       </button>
     </div>
   );

@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ChevronDown, ChevronUp, Eye, EyeOff, ShieldCheck, Upload } from 'lucide-react';
 import type { VaultStatusResponse } from '../../shared/types.js';
+import { useI18n } from '../i18n-context.js';
 import { RpcError, callRpc } from '../rpc-client.js';
 import { AegisAppIcon } from './AegisAppIcon.js';
+import { LanguageSelector } from './LanguageSelector.js';
 import { RestoreBackupSection } from './RestoreBackupSection.js';
 
 interface Props {
@@ -12,6 +14,7 @@ interface Props {
 }
 
 export function UnlockView({ status, initialShowRestore = false, onUnlocked }: Props) {
+  const { t, formatError } = useI18n();
   const [masterPassword, setMasterPassword] = useState('');
   const [showPwd, setShowPwd] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -58,26 +61,32 @@ export function UnlockView({ status, initialShowRestore = false, onUnlocked }: P
       if (err instanceof RpcError && err.lockedUntil) {
         setLockedUntil(err.lockedUntil);
       }
-      setError(err instanceof Error ? err.message : 'No se pudo desbloquear');
+      setError(formatError(err, 'unlock.errUnlockFallback'));
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="flex flex-col h-full p-6 justify-between overflow-y-auto">
-      <div className="mt-2">
+    <div className="flex flex-col h-full p-5 justify-between overflow-y-auto">
+      <div>
+        <div className="flex justify-end mb-1">
+          <LanguageSelector />
+        </div>
+
         <AegisAppIcon className="w-12 h-12 rounded-2xl mx-auto mb-4" />
-        <h1 className="font-display text-lg font-bold text-center">Bóveda Bloqueada</h1>
+        <h1 className="font-display text-lg font-bold text-center">{t('unlock.title')}</h1>
         <p className="text-xs text-center text-[var(--text-secondary)] mt-1">
-          {status.entryCount} {status.entryCount === 1 ? 'portal cifrado' : 'portales cifrados'} con{' '}
+          {status.entryCount}{' '}
+          {status.entryCount === 1 ? t('unlock.portalSingular') : t('unlock.portalPlural')}{' '}
+          {t('unlock.encryptedWith')}{' '}
           <span className="font-mono-secure text-[var(--status-verified)]">ML-KEM-1024</span>
         </p>
 
         <form onSubmit={handleUnlock} className="mt-5 space-y-3">
           <div>
             <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
-              Clave Maestra
+              {t('unlock.masterPasswordLabel')}
             </label>
             <div className="relative">
               <input
@@ -85,13 +94,15 @@ export function UnlockView({ status, initialShowRestore = false, onUnlocked }: P
                 autoFocus={!initialShowRestore}
                 value={masterPassword}
                 onChange={(e) => setMasterPassword(e.target.value)}
-                placeholder="Introduce tu clave maestra"
+                placeholder={t('unlock.masterPasswordPlaceholder')}
                 className="w-full px-3.5 py-2.5 pr-10 rounded-xl text-sm font-mono-secure bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:outline-none focus:border-[var(--accent-primary)]"
                 required
               />
               <button
                 type="button"
                 onClick={() => setShowPwd(!showPwd)}
+                aria-label={showPwd ? t('unlock.hidePassword') : t('unlock.showPassword')}
+                title={showPwd ? t('unlock.hidePassword') : t('unlock.showPassword')}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -107,7 +118,7 @@ export function UnlockView({ status, initialShowRestore = false, onUnlocked }: P
 
           {secondsLeft > 0 && (
             <div className="p-2.5 rounded-lg text-xs bg-amber-500/10 border border-amber-500/40 text-amber-400">
-              Bloqueo temporal activo. Reintenta en {secondsLeft}s.
+              {t('unlock.lockoutBanner', { seconds: secondsLeft })}
             </div>
           )}
 
@@ -117,7 +128,7 @@ export function UnlockView({ status, initialShowRestore = false, onUnlocked }: P
             className="w-full py-2.5 px-4 rounded-xl bg-[var(--accent-solid)] hover:opacity-95 text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
           >
             <ShieldCheck className="w-4 h-4" />
-            {loading ? 'Verificando Argon2id + ML-DSA-87...' : 'Desbloquear Bóveda'}
+            {loading ? t('unlock.unlocking') : t('unlock.unlockBtn')}
           </button>
         </form>
 
@@ -129,7 +140,7 @@ export function UnlockView({ status, initialShowRestore = false, onUnlocked }: P
           >
             <span className="flex items-center gap-1.5">
               <Upload className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-              ¿Restaurar desde respaldo .pqc-vault?
+              {t('unlock.restorePrompt')}
             </span>
             {showRestore ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
           </button>
@@ -139,7 +150,7 @@ export function UnlockView({ status, initialShowRestore = false, onUnlocked }: P
               <RestoreBackupSection
                 requireOverwriteConfirm
                 disabled={secondsLeft > 0}
-                submitLabel="Verificar y restaurar bóveda"
+                submitLabel={t('unlock.restoreSubmit')}
                 onRestored={onUnlocked}
                 onLockedUntil={(until) => setLockedUntil(until)}
               />
@@ -149,7 +160,7 @@ export function UnlockView({ status, initialShowRestore = false, onUnlocked }: P
       </div>
 
       <div className="pt-3 text-[11px] text-center text-[var(--text-secondary)]">
-        Argon2id + PBKDF2-SHA-512 + HKDF-SHA-512 · Salt 256 bits
+        {t('unlock.footerKdf')}
       </div>
     </div>
   );

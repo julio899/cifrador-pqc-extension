@@ -1,3 +1,4 @@
+import { resolveLanguage } from '../shared/i18n.js';
 import {
   DEFAULT_SETTINGS,
   type ExtensionSettings,
@@ -42,7 +43,8 @@ export async function saveStoredVault(vault: StoredVault): Promise<void> {
 export async function loadSettings(): Promise<ExtensionSettings> {
   const result = await chrome.storage.local.get(STORAGE_KEYS.SETTINGS);
   const stored = result[STORAGE_KEYS.SETTINGS] as Partial<ExtensionSettings> | undefined;
-  return { ...DEFAULT_SETTINGS, ...stored };
+  const language = resolveLanguage(stored?.language);
+  return { ...DEFAULT_SETTINGS, ...stored, language };
 }
 
 export async function saveSettings(settings: ExtensionSettings): Promise<void> {

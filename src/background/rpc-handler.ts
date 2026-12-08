@@ -19,6 +19,7 @@ import {
   unlockVault,
   unsealCredentialEntry,
 } from '../crypto/vault-envelope.js';
+import { resolveLanguage } from '../shared/i18n.js';
 import type { PortalMatchAccount, RpcRequest, RpcResponse } from '../shared/protocol.js';
 import type {
   CredentialSummary,
@@ -573,6 +574,7 @@ export function createRpcHandler(options: RpcHandlerOptions = {}) {
             username: plain.username,
             password: plain.password,
             portalName: plain.portalName,
+            language: resolveLanguage(ctx.settings.language),
           });
         } catch {
           return {
@@ -585,6 +587,7 @@ export function createRpcHandler(options: RpcHandlerOptions = {}) {
 
       case 'CONTENT_QUERY_PORTAL': {
         const settings = await loadSettings();
+        const language = resolveLanguage(settings.language);
         const verification = verifyContentSenderOrigin(
           sender,
           settings.strictHttpsAutoFill,
@@ -598,6 +601,7 @@ export function createRpcHandler(options: RpcHandlerOptions = {}) {
               autoFillAllowed: false,
               promptSaveCredentials: false,
               origin: verification.origin ?? '',
+              language,
               accounts: [],
             },
           };
@@ -623,6 +627,7 @@ export function createRpcHandler(options: RpcHandlerOptions = {}) {
             autoFillAllowed,
             promptSaveCredentials: unlocked && settings.promptSaveCredentials,
             origin: verification.origin,
+            language,
             accounts,
           },
         };

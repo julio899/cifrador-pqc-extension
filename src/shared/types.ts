@@ -1,5 +1,6 @@
 export type ThemeMode = 'dark' | 'light' | 'system';
 export type ListDensity = 'comfortable' | 'compact';
+export type AppLanguage = 'es' | 'en';
 
 export interface ExtensionSettings {
   autoFillEnabled: boolean;
@@ -10,6 +11,7 @@ export interface ExtensionSettings {
   revealTimeoutSeconds: number; // Por defecto 15s
   theme: ThemeMode;
   density: ListDensity;
+  language?: AppLanguage;
   excludedOrigins: string[];
 }
 

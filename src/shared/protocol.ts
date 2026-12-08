@@ -1,5 +1,6 @@
 import type { BackupFileEnvelope } from '../crypto/vault-envelope.js';
 import type {
+  AppLanguage,
   CredentialSummary,
   ExtensionSettings,
   NoteCategory,
@@ -87,6 +88,7 @@ export type RpcResponse =
         autoFillAllowed: boolean;
         promptSaveCredentials: boolean;
         origin: string;
+        language: AppLanguage;
         accounts: PortalMatchAccount[];
       };
     }
