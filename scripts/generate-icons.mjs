@@ -5,21 +5,28 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(__dirname, '..');
-const svgPath = resolve(rootDir, 'public/medusa_24X24.svg');
+const svgPath = resolve(rootDir, 'public/Aegis.svg');
 const outDir = resolve(rootDir, 'public/icons');
 const sizes = [16, 32, 48, 128];
 
 const rawSvg = readFileSync(svgPath, 'utf8');
 
-const clipDefs = `<defs id="defs810"><clipPath id="aegis-rounded" clipPathUnits="userSpaceOnUse"><rect x="0" y="0" width="24" height="24" rx="4.8" ry="4.8" /></clipPath></defs>`;
+const vbMatch = rawSvg.match(/viewBox="0\s+0\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)"/i);
+const wMatch = rawSvg.match(/\bwidth="(\d+(?:\.\d+)?)"/i);
+const hMatch = rawSvg.match(/\bheight="(\d+(?:\.\d+)?)"/i);
+const width = vbMatch ? Number(vbMatch[1]) : wMatch ? Number(wMatch[1]) : 2048;
+const height = vbMatch ? Number(vbMatch[2]) : hMatch ? Number(hMatch[1]) : 2048;
+const rx = +(Math.min(width, height) * 0.2).toFixed(2);
 
-let clippedSvg = rawSvg.replace(/<defs\s+id="defs810"\s*\/>/, clipDefs);
-clippedSvg = clippedSvg
-  .replace(/(<g\s+id="g810")/, '<g clip-path="url(#aegis-rounded)">$1')
+const clipDefs = `<defs><clipPath id="aegis-rounded" clipPathUnits="userSpaceOnUse"><rect x="0" y="0" width="${width}" height="${height}" rx="${rx}" ry="${rx}" /></clipPath></defs><g clip-path="url(#aegis-rounded)">`;
+
+let clippedSvg = rawSvg
+  .replace(/<sodipodi:namedview[\s\S]*?\/>/i, '')
+  .replace(/<defs(?:\s+[^>]*)?\s*\/>|<defs(?:\s+[^>]*)?>[\s\S]*?<\/defs>/i, clipDefs)
   .replace(/<\/svg>\s*$/, '</g></svg>\n');
 
-if (!clippedSvg.includes('clip-path="url(#aegis-rounded)"')) {
-  throw new Error('No se pudo inyectar el clipPath redondeado en medusa_24X24.svg');
+if (!clippedSvg.includes('clip-path="url(#aegis-rounded)"') || !clippedSvg.includes('</g></svg>')) {
+  throw new Error('No se pudo inyectar el clipPath redondeado en Aegis.svg');
 }
 
 mkdirSync(outDir, { recursive: true });

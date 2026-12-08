@@ -1,7 +1,7 @@
 import type { PortalMatchAccount } from '../shared/protocol.js';
-import medusaSvgRaw from '../../public/medusa_24X24.svg';
+import aegisSvgRaw from '../../public/Aegis.svg';
 
-const MEDUSA_BADGE_SVG = medusaSvgRaw
+const AEGIS_BADGE_SVG = aegisSvgRaw
   .replace(/<\?xml[\s\S]*?\?>/i, '')
   .replace(/<!--[\s\S]*?-->/g, '')
   .replace(/<sodipodi:namedview[\s\S]*?\/>/i, '')
@@ -19,7 +19,7 @@ const SHADOW_CSS = `
     height: 24px;
     border-radius: 6px;
     border: 1px solid rgba(56, 189, 248, 0.45);
-    background: #11181e;
+    background: #151e30;
     color: #38BDF8;
     display: flex;
     align-items: center;
@@ -193,7 +193,7 @@ export class AegisShadowOverlay {
     btn.type = 'button';
     btn.className = 'aegis-badge-btn';
     btn.title = 'Aegis PQC (CNSA 2.0) — Autocompletar';
-    btn.innerHTML = MEDUSA_BADGE_SVG;
+    btn.innerHTML = AEGIS_BADGE_SVG;
 
     const reposition = () => {
       const rect = input.getBoundingClientRect();
