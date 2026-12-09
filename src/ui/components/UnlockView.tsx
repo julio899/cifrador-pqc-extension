@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ChevronDown, ChevronUp, Eye, EyeOff, ShieldCheck, Upload } from 'lucide-react';
+import { ChevronDown, ChevronUp, Eye, EyeOff, ShieldAlert, ShieldCheck, Upload } from 'lucide-react';
 import type { VaultStatusResponse } from '../../shared/types.js';
 import { useI18n } from '../i18n-context.js';
 import { RpcError, callRpc } from '../rpc-client.js';
@@ -163,7 +163,15 @@ export function UnlockView({ status, initialShowRestore = false, onUnlocked }: P
       </div>
 
       <div className="pt-3 text-[11px] text-center text-[var(--text-secondary)]">
-        {t('unlock.footerKdf')}
+        <div>{t('unlock.footerKdf')}</div>
+        <div className="mt-1.5 flex items-center justify-center gap-1.5">
+          <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+          <span>{t('unlock.footerReassurance')}</span>
+        </div>
+        <div className="mt-1.5 flex items-center justify-center gap-1.5">
+          <ShieldAlert className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+          <span>{t('unlock.footerOwnership')}</span>
+        </div>
       </div>
     </div>
   );

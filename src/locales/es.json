@@ -59,7 +59,9 @@
     "errUnlockFallback": "No se pudo desbloquear",
     "restorePrompt": "¿Restaurar desde respaldo .pqc-vault?",
     "restoreSubmit": "Verificar y restaurar bóveda",
-    "footerKdf": "Argon2id + PBKDF2-SHA-512 + HKDF-SHA-512 · Salt 256 bits"
+    "footerKdf": "Argon2id + PBKDF2-SHA-512 + HKDF-SHA-512 · Salt 256 bits",
+    "footerReassurance": "Todo se cifra localmente en tu dispositivo. Solo tú tienes la llave: nadie más puede abrir tu bóveda.",
+    "footerOwnership": "Eres dueño de tu seguridad. Nunca compartas ni pierdas tu Clave Maestra; ninguna otra persona tiene potestad ni debe pedírtela jamás."
   },
   "restore": {
     "fullViewNotice": "Para evitar que Chrome cierre la ventana emergente al abrir el explorador de archivos, la restauración se realiza en la vista completa.",
