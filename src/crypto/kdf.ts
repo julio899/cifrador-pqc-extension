@@ -2,7 +2,7 @@ import { argon2idAsync } from '@noble/hashes/argon2.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha512 } from '@noble/hashes/sha2.js';
 import { CNSA2_CONSTANTS } from './constants.js';
-import { concatBytes, randomBytes, toArrayBuffer, utf8ToBytes, zeroize } from './encoding.js';
+import { concatBytes, randomBytes, utf8ToBytes, withArrayBuffer, zeroize } from './encoding.js';
 
 export interface KdfParams {
   m?: number;
@@ -42,28 +42,47 @@ export async function deriveMasterWrappingKey(
   const p = params.p ?? CNSA2_CONSTANTS.ARGON2_PARALLELISM;
   const pbkdf2Iterations = params.pbkdf2Iterations ?? CNSA2_CONSTANTS.PBKDF2_ITERATIONS;
 
-  const passwordBytes = utf8ToBytes(masterPassword);
-  // Separación criptográfica de salts por sub-KDF mediante HKDF-SHA-512
-  const saltArgon = hkdf(
-    sha512,
-    masterSalt,
-    undefined,
-    utf8ToBytes(CNSA2_CONSTANTS.HKDF_INFO_SUB_SALT_ARGON),
-    32,
-  );
-  const saltPbkdf2 = hkdf(
-    sha512,
-    masterSalt,
-    undefined,
-    utf8ToBytes(CNSA2_CONSTANTS.HKDF_INFO_SUB_SALT_PBKDF2),
-    32,
-  );
+  if (
+    !Number.isInteger(m) ||
+    m < 256 ||
+    m > 262_144 ||
+    !Number.isInteger(t) ||
+    t < 1 ||
+    t > 16 ||
+    !Number.isInteger(p) ||
+    p < 1 ||
+    p > 8 ||
+    !Number.isInteger(pbkdf2Iterations) ||
+    pbkdf2Iterations < 1_000 ||
+    pbkdf2Iterations > 2_000_000
+  ) {
+    throw new Error('Parámetros KDF fuera de rango seguro');
+  }
 
+  const passwordBytes = utf8ToBytes(masterPassword);
+  let saltArgon: Uint8Array | undefined;
+  let saltPbkdf2: Uint8Array | undefined;
   let argonOut: Uint8Array | undefined;
   let pbkdf2Out: Uint8Array | undefined;
   let combinedIkm: Uint8Array | undefined;
 
   try {
+    // Separación criptográfica de salts por sub-KDF mediante HKDF-SHA-512
+    saltArgon = hkdf(
+      sha512,
+      masterSalt,
+      undefined,
+      utf8ToBytes(CNSA2_CONSTANTS.HKDF_INFO_SUB_SALT_ARGON),
+      32,
+    );
+    saltPbkdf2 = hkdf(
+      sha512,
+      masterSalt,
+      undefined,
+      utf8ToBytes(CNSA2_CONSTANTS.HKDF_INFO_SUB_SALT_PBKDF2),
+      32,
+    );
+
     argonOut = await argon2idAsync(passwordBytes, saltArgon, {
       t,
       m,
@@ -71,22 +90,21 @@ export async function deriveMasterWrappingKey(
       dkLen: 64,
     });
 
-    const baseKey = await crypto.subtle.importKey(
-      'raw',
-      toArrayBuffer(passwordBytes),
-      'PBKDF2',
-      false,
-      ['deriveBits'],
+    const baseKey = await withArrayBuffer(passwordBytes, (pwBuf) =>
+      crypto.subtle.importKey('raw', pwBuf, 'PBKDF2', false, ['deriveBits']),
     );
-    const pbkdf2Bits = await crypto.subtle.deriveBits(
-      {
-        name: 'PBKDF2',
-        salt: toArrayBuffer(saltPbkdf2),
-        iterations: pbkdf2Iterations,
-        hash: 'SHA-512',
-      },
-      baseKey,
-      512,
+    const pbkdf2Salt = saltPbkdf2;
+    const pbkdf2Bits = await withArrayBuffer(pbkdf2Salt, (saltBuf) =>
+      crypto.subtle.deriveBits(
+        {
+          name: 'PBKDF2',
+          salt: saltBuf,
+          iterations: pbkdf2Iterations,
+          hash: 'SHA-512',
+        },
+        baseKey,
+        512,
+      ),
     );
     pbkdf2Out = new Uint8Array(pbkdf2Bits);
 

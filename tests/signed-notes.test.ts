@@ -151,4 +151,71 @@ describe('Notas Cifradas ML-KEM-1024 y Firma Digital ML-DSA-87', () => {
     vi.advanceTimersByTime(30_000);
     expect(revokeObjectURL).toHaveBeenCalledTimes(2);
   });
+
+  it('rechaza sin lanzar excepciones timestamps fuera de rango, cabeceras duplicadas/desconocidas, __proto__ y delimitadores AAD ambiguos', async () => {
+    const { sessionKeys } = await createNewVault('Hardening-Notes-Master-2026!', TEST_KDF);
+    const sealed = await sealSignedNoteEntry(sessionKeys, {
+      id: 'note-hardening',
+      title: 'Nota Segura',
+      content: 'Contenido íntegro',
+      category: 'signed-message',
+      pinned: false,
+    });
+    const revealed = await unsealSignedNoteEntry(sessionKeys, sealed);
+    const armored = formatArmoredSignedMessage(revealed.signedEnvelope);
+
+    // 1. Timestamp fuera de rango ECMAScript Date (1e20) no debe lanzar RangeError
+    const badEnv = structuredClone(revealed.signedEnvelope);
+    badEnv.payload.signedAt = 1e20;
+    expect(() => formatArmoredSignedMessage(badEnv)).toThrow(/Marca de tiempo/);
+    const badJsonRes = verifySignedMessageInput(JSON.stringify(badEnv), sessionKeys.mlDsaPk);
+    expect(badJsonRes.valid).toBe(false);
+
+    // Armored con signedAt=1e20 en bloque JSON interno
+    const sigMarker = '-----BEGIN AEGIS PQC SIGNATURE-----\n';
+    const endMarker = '\n-----END AEGIS PQC SIGNED MESSAGE-----';
+    const startIdx = armored.indexOf(sigMarker) + sigMarker.length;
+    const endIdx = armored.lastIndexOf(endMarker);
+    const rawMeta = JSON.parse(
+      new TextDecoder().decode(
+        Uint8Array.from(atob(armored.slice(startIdx, endIdx).replace(/\s+/g, '')), (c) =>
+          c.charCodeAt(0),
+        ),
+      ),
+    ) as Record<string, unknown>;
+    rawMeta.signedAt = 1e20;
+    const tamperedB64 = btoa(JSON.stringify(rawMeta));
+    const armoredBadTs = armored.slice(0, startIdx) + tamperedB64 + armored.slice(endIdx);
+    expect(verifySignedMessageInput(armoredBadTs, sessionKeys.mlDsaPk).valid).toBe(false);
+
+    // 2. Cabeceras duplicadas o desconocidas en bloque blindado
+    const dupHeaderArmored = armored.replace('Title: Nota Segura', 'Title: Título Falso\nTitle: Nota Segura');
+    const dupRes = verifySignedMessageInput(dupHeaderArmored, sessionKeys.mlDsaPk);
+    expect(dupRes.valid).toBe(false);
+
+    const extraHeaderArmored = armored.replace('Title: Nota Segura', 'X-Spoof: Evil\nTitle: Nota Segura');
+    expect(verifySignedMessageInput(extraHeaderArmored, sessionKeys.mlDsaPk).valid).toBe(false);
+
+    // 3. __proto__ en JSON de entrada
+    const protoJson = JSON.stringify(revealed.signedEnvelope).replace(
+      '{"format":',
+      '{"__proto__":{"polluted":true},"format":',
+    );
+    expect(verifySignedMessageInput(protoJson, sessionKeys.mlDsaPk).valid).toBe(false);
+
+    // 4. Delimitador '|' prohibido en id y rechazo limpio de kemCiphertext corrupto
+    await expect(
+      sealSignedNoteEntry(sessionKeys, {
+        id: 'note|ambiguous',
+        title: 'Nota',
+        content: 'Texto',
+        category: 'general',
+        pinned: false,
+      }),
+    ).rejects.toThrow();
+
+    await expect(
+      unsealSignedNoteEntry(sessionKeys, { ...sealed, kemCiphertext: 'not-valid-base64!' }),
+    ).rejects.toThrow();
+  });
 });

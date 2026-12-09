@@ -19,7 +19,7 @@ const SYMBOLS = '!@#$%^&*()-_=+[]{}|;:,.?';
  * Índice aleatorio uniforme sin sesgo de módulo mediante rejection sampling.
  */
 function secureRandomInt(maxExclusive: number): number {
-  if (maxExclusive <= 0 || maxExclusive > 0xffffffff) {
+  if (!Number.isInteger(maxExclusive) || maxExclusive <= 0 || maxExclusive > 0xffffffff) {
     throw new Error('Rango inválido para CSPRNG');
   }
   const limit = Math.floor(0x100000000 / maxExclusive) * maxExclusive;

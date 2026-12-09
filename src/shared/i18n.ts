@@ -76,7 +76,11 @@ function lookupCatalogValue(catalog: TranslationCatalog, key: string): string | 
   const parts = key.split('.');
   let current: unknown = catalog;
   for (const part of parts) {
-    if (!current || typeof current !== 'object' || !(part in current)) {
+    if (
+      !current ||
+      typeof current !== 'object' ||
+      !Object.prototype.hasOwnProperty.call(current, part)
+    ) {
       return undefined;
     }
     current = (current as Record<string, unknown>)[part];
@@ -99,7 +103,7 @@ export function translate(
   }
 
   return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, token: string) =>
-    token in params ? String(params[token]) : match,
+    Object.prototype.hasOwnProperty.call(params, token) ? String(params[token]) : match,
   );
 }
 

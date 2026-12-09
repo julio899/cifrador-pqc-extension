@@ -4,6 +4,7 @@ import {
   ALARM_NAMES,
   clearSessionKeys,
   enforceTrustedSessionStorage,
+  runSerialized,
 } from './session-manager.js';
 
 const handleRpc = createRpcHandler();
@@ -19,16 +20,24 @@ chrome.runtime.onStartup.addListener(() => {
 });
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
-  if (alarm.name === ALARM_NAMES.AUTO_LOCK) {
-    await clearSessionKeys();
-  } else if (alarm.name === ALARM_NAMES.CLIPBOARD_CLEAR) {
-    await clearClipboardViaOffscreenOrTabs();
+  try {
+    if (alarm.name === ALARM_NAMES.AUTO_LOCK) {
+      await runSerialized(() => clearSessionKeys());
+    } else if (alarm.name === ALARM_NAMES.CLIPBOARD_CLEAR) {
+      await clearClipboardViaOffscreenOrTabs();
+    }
+  } catch {
+    // Evitar rechazos sin capturar en listeners del Service Worker
   }
 });
 
 chrome.idle.onStateChanged.addListener(async (newState) => {
-  if (newState === 'locked') {
-    await clearSessionKeys();
+  try {
+    if (newState === 'locked') {
+      await runSerialized(() => clearSessionKeys());
+    }
+  } catch {
+    // Evitar rechazos sin capturar en listeners del Service Worker
   }
 });
 

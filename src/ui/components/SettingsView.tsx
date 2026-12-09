@@ -20,7 +20,7 @@ import type {
 } from '../../shared/types.js';
 import { downloadBackupFile } from '../backup-io.js';
 import { useI18n } from '../i18n-context.js';
-import { callRpc } from '../rpc-client.js';
+import { RpcError, callRpc } from '../rpc-client.js';
 import { RestoreBackupSection } from './RestoreBackupSection.js';
 
 interface Props {
@@ -45,7 +45,34 @@ export function SettingsView({
   const [confirmNewPwd, setConfirmNewPwd] = useState('');
   const [backupPwd, setBackupPwd] = useState('');
   const [busy, setBusy] = useState(false);
+  const [restoreBusy, setRestoreBusy] = useState(false);
+  const [lockedUntil, setLockedUntil] = useState<number | undefined>(status.lockedUntil);
+  const [secondsLeft, setSecondsLeft] = useState(0);
+  const busyRef = useRef(false);
   const backupSectionRef = useRef<HTMLElement | null>(null);
+
+  const anyBusy = busy || restoreBusy;
+
+  useEffect(() => {
+    setLockedUntil(status.lockedUntil);
+  }, [status.lockedUntil]);
+
+  useEffect(() => {
+    if (!lockedUntil) {
+      setSecondsLeft(0);
+      return;
+    }
+    const update = () => {
+      const diff = Math.max(0, Math.ceil((lockedUntil - Date.now()) / 1000));
+      setSecondsLeft(diff);
+      if (diff === 0) {
+        setLockedUntil(undefined);
+      }
+    };
+    update();
+    const id = window.setInterval(update, 1000);
+    return () => window.clearInterval(id);
+  }, [lockedUntil]);
 
   useEffect(() => {
     if (initialHighlightRestore) {
@@ -68,11 +95,11 @@ export function SettingsView({
 
   async function handleLanguageChange(nextLang: AppLanguage) {
     await setLanguage(nextLang);
-    onSettingsChanged({ ...s, language: nextLang });
   }
 
   async function handleRotateMaster(e: FormEvent) {
     e.preventDefault();
+    if (anyBusy || busyRef.current || secondsLeft > 0) return;
     if (newPwd.length < 10) {
       onToast(t('settings.toasts.errMinLength'));
       return;
@@ -81,6 +108,7 @@ export function SettingsView({
       onToast(t('settings.toasts.errMismatch'));
       return;
     }
+    busyRef.current = true;
     setBusy(true);
     try {
       const res = await callRpc<{ ok: true; status: VaultStatusResponse }>({
@@ -91,18 +119,24 @@ export function SettingsView({
       setCurrentPwd('');
       setNewPwd('');
       setConfirmNewPwd('');
+      setLockedUntil(undefined);
       onStatusUpdated(res.status);
       onToast(t('settings.toasts.rotatedSuccess'));
     } catch (err) {
+      if (err instanceof RpcError && err.lockedUntil) {
+        setLockedUntil(err.lockedUntil);
+      }
       onToast(formatError(err, 'settings.toasts.errRotate'));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
 
   async function handleExportBackup(e: FormEvent) {
     e.preventDefault();
-    if (!backupPwd) return;
+    if (anyBusy || busyRef.current || secondsLeft > 0 || !backupPwd) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       const res = await callRpc<{ ok: true; backup: BackupFileEnvelope }>({
@@ -111,10 +145,15 @@ export function SettingsView({
       });
       const filename = downloadBackupFile(res.backup);
       setBackupPwd('');
+      setLockedUntil(undefined);
       onToast(t('settings.toasts.exportedSuccess', { filename }));
     } catch (err) {
+      if (err instanceof RpcError && err.lockedUntil) {
+        setLockedUntil(err.lockedUntil);
+      }
       onToast(formatError(err, 'settings.toasts.errExport'));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -330,8 +369,8 @@ export function SettingsView({
           />
           <button
             type="submit"
-            disabled={busy}
-            className="w-full py-1.5 px-3 rounded-lg text-xs font-semibold bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] flex items-center justify-center gap-1.5 cursor-pointer"
+            disabled={anyBusy || secondsLeft > 0}
+            className="w-full py-1.5 px-3 rounded-lg text-xs font-semibold bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)] border border-[var(--border-subtle)] flex items-center justify-center gap-1.5 disabled:opacity-60 cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             {t('settings.rotate.submitBtn')}
@@ -370,13 +409,19 @@ export function SettingsView({
             />
             <button
               type="submit"
-              disabled={busy}
-              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-solid)] text-white cursor-pointer"
+              disabled={anyBusy || secondsLeft > 0}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent-solid)] text-white disabled:opacity-60 cursor-pointer"
             >
               {t('settings.backup.exportBtn')}
             </button>
           </form>
         </div>
+
+        {secondsLeft > 0 && (
+          <div className="p-2.5 rounded-lg text-xs bg-amber-500/10 border border-amber-500/40 text-amber-400">
+            {t('unlock.lockoutBanner', { seconds: secondsLeft })}
+          </div>
+        )}
 
         <div className="pt-2.5 border-t border-[var(--border-subtle)] space-y-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold">
@@ -385,11 +430,15 @@ export function SettingsView({
           </div>
           <RestoreBackupSection
             requireOverwriteConfirm
+            disabled={busy || secondsLeft > 0}
             submitLabel={t('settings.backup.restoreSubmit')}
             onRestored={(nextStatus) => {
+              setLockedUntil(undefined);
               onStatusUpdated(nextStatus);
               onToast(t('settings.toasts.restoredSuccess'));
             }}
+            onLockedUntil={(until) => setLockedUntil(until)}
+            onBusyChange={setRestoreBusy}
           />
         </div>
       </section>
@@ -415,7 +464,7 @@ export function SettingsView({
               {t('settings.audit.kdfLabel')} {status.cryptoAudit.kdf}
             </div>
             <div>
-              {t('settings.audit.saltIdLabel')} {status.cryptoAudit.saltPreviewHex}… (256-bit)
+              {t('settings.audit.saltIdLabel')} {status.cryptoAudit.saltPreviewHex}… ({t('settings.audit.saltBits')})
             </div>
             <div className="truncate">
               {t('settings.audit.fpLabel')} {status.cryptoAudit.fingerprintSha384.slice(0, 32)}…

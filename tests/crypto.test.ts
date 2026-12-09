@@ -16,10 +16,18 @@ import {
   unsealCredentialEntry,
   verifyVaultIntegrity,
 } from '../src/crypto/vault-envelope.js';
-import { generateMasterSalt } from '../src/crypto/kdf.js';
-import { bytesToBase64, bytesToHex, canonicalJsonStringify, utf8ToBytes } from '../src/crypto/encoding.js';
+import {
+  base64ToBytes,
+  bytesToBase64,
+  bytesToHex,
+  bytesToUtf8,
+  canonicalizeOrigin,
+  canonicalJsonStringify,
+  utf8ToBytes,
+} from '../src/crypto/encoding.js';
+import { encryptAes256Gcm, decryptAes256Gcm } from '../src/crypto/aead.js';
+import { deriveMasterWrappingKey, generateMasterSalt } from '../src/crypto/kdf.js';
 import { signVaultDigest } from '../src/crypto/pqc.js';
-import { base64ToBytes } from '../src/crypto/encoding.js';
 
 // Parámetros reducidos en test unitario para ejecutar en milisegundos manteniendo la cascada completa
 const TEST_KDF = { m: 1024, t: 1, p: 1, pbkdf2Iterations: 1000 };
@@ -257,6 +265,7 @@ describe('NSA CNSA 2.0 Crypto Engine', () => {
     );
 
     const backup = await exportEncryptedBackup(vault, sessionKeys, master);
+    expect(backup.version).toBe(2);
 
     await expect(importEncryptedBackup(backup, 'Clave-Equivocada-999')).rejects.toThrow(
       /Clave maestra incorrecta/,
@@ -270,10 +279,148 @@ describe('NSA CNSA 2.0 Crypto Engine', () => {
     excessiveKdf.kdf.argon2.m = 10_000_000;
     await expect(importEncryptedBackup(excessiveKdf, master)).rejects.toThrow(/fuera de rango/);
 
+    // En v2, alterar kdf dentro de rango también invalida la firma ML-DSA-87 antes de ejecutar el KDF
+    const tamperedKdfInRange = structuredClone(backup);
+    tamperedKdfInRange.kdf.argon2.m = 2048;
+    await expect(importEncryptedBackup(tamperedKdfInRange, master)).rejects.toThrow(/ML-DSA-87/);
+
     // Bóveda diferente firmada con otra llave para probar discordancia mlDsaPk
     const other = await createNewVault(master, TEST_KDF);
     const forgedEnvelope = await exportEncryptedBackup(other.vault, other.sessionKeys, master);
     forgedEnvelope.mlDsaPk = backup.mlDsaPk;
     await expect(importEncryptedBackup(forgedEnvelope, master)).rejects.toThrow(/ML-DSA-87/);
+  });
+
+  it('supports legacy v1 backup import while rejecting tampered v1 kdf parameters', async () => {
+    const master = 'Legacy-Backup-V1-2026!';
+    const { vault, sessionKeys } = await createNewVault(master, TEST_KDF);
+    const v2Backup = await exportEncryptedBackup(vault, sessionKeys, master);
+
+    // Reconstruir respaldo v1 heredado (sin kdf/mlDsaPk en AAD ni en sigInput)
+    const { hkdf } = await import('@noble/hashes/hkdf.js');
+    const { sha512 } = await import('@noble/hashes/sha2.js');
+    const salt = base64ToBytes(v2Backup.saltBase64);
+    const masterKey = await deriveMasterWrappingKey(master, salt, TEST_KDF);
+    const backupKey = hkdf(
+      sha512,
+      masterKey,
+      salt,
+      utf8ToBytes('AEGIS-PQC/CNSA2/BACKUP-EXPORT/v1'),
+      32,
+    );
+    const { encryptJsonWithAes256Gcm } = await import('../src/crypto/aead.js');
+    const v1EncryptedVault = await encryptJsonWithAes256Gcm(
+      backupKey,
+      vault,
+      `AEGIS-PQC|BACKUP|v1|${v2Backup.saltBase64}|${v2Backup.exportedAt}`,
+    );
+    const v1Sig = signVaultDigest(
+      base64ToBytes(sessionKeys.mlDsaSk),
+      utf8ToBytes(
+        canonicalJsonStringify({
+          format: 'AEGIS-PQC-CNSA2-BACKUP',
+          version: 1,
+          exportedAt: v2Backup.exportedAt,
+          saltBase64: v2Backup.saltBase64,
+          encryptedVault: v1EncryptedVault,
+        }),
+      ),
+    );
+    const v1Backup = {
+      format: 'AEGIS-PQC-CNSA2-BACKUP' as const,
+      version: 1 as const,
+      exportedAt: v2Backup.exportedAt,
+      saltBase64: v2Backup.saltBase64,
+      kdf: v2Backup.kdf,
+      encryptedVault: v1EncryptedVault,
+      mlDsaPk: v2Backup.mlDsaPk,
+      signatureMlDsa87: bytesToBase64(v1Sig),
+    };
+
+    const imported = await importEncryptedBackup(v1Backup, master);
+    expect(imported.header.pqcPublicKeys.fingerprintSha384).toBe(
+      vault.header.pqcPublicKeys.fingerprintSha384,
+    );
+
+    const mismatchedSaltKdf = structuredClone(v1Backup);
+    mismatchedSaltKdf.kdf.saltBase64 = bytesToBase64(generateMasterSalt());
+    await expect(importEncryptedBackup(mismatchedSaltKdf, master)).rejects.toThrow(/KDF/);
+  });
+
+  it('enforces strict Base64, large buffer encoding, fatal UTF-8, __proto__ canonicalization, and AES-GCM IV/tag bounds', async () => {
+    // Large buffer (> 64 KiB) sin stack overflow
+    const large = new Uint8Array(100_000);
+    for (let i = 0; i < large.length; i++) large[i] = i & 0xff;
+    const b64 = bytesToBase64(large);
+    expect(base64ToBytes(b64)).toEqual(large);
+
+    // Rechazo de Base64 maleable o con padding no canónico
+    expect(() => base64ToBytes('YQ')).toThrow();
+    expect(() => base64ToBytes('YQ==\n')).toThrow();
+    expect(() => base64ToBytes('YR==')).toThrow(); // bits de relleno no nulos
+    expect(() => base64ToBytes('YWJ=')).toThrow(); // bits de relleno no nulos
+
+    // UTF-8 estricto (fatal: true)
+    expect(() => bytesToUtf8(new Uint8Array([0xff, 0xfe]))).toThrow();
+
+    // __proto__ en canonicalJsonStringify sin contaminar Object.prototype
+    const parsedProto = JSON.parse('{"__proto__":{"polluted":true},"a":1}') as Record<string, unknown>;
+    const canonical = canonicalJsonStringify(parsedProto);
+    expect(canonical).toBe('{"__proto__":{"polluted":true},"a":1}');
+    expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
+
+    // AES-GCM rechaza IV != 12 bytes, ciphertext < 16 bytes y AAD vacío
+    const key = new Uint8Array(32).fill(7);
+    await expect(encryptAes256Gcm(key, utf8ToBytes('hola'), '')).rejects.toThrow(/AAD/);
+    const validBlob = await encryptAes256Gcm(key, utf8ToBytes('hola'), 'aad-1');
+    await expect(
+      decryptAes256Gcm(key, { iv: bytesToBase64(new Uint8Array(16)), ciphertext: validBlob.ciphertext }, 'aad-1'),
+    ).rejects.toThrow(/96 bits/);
+    await expect(
+      decryptAes256Gcm(key, { iv: validBlob.iv, ciphertext: bytesToBase64(new Uint8Array(8)) }, 'aad-1'),
+    ).rejects.toThrow(/truncado/);
+  });
+
+  it('validates canonicalizeOrigin against scheme spoofing and embedded credentials, and validates KDF/header invariants', async () => {
+    expect(canonicalizeOrigin('github.com')).toBe('https://github.com');
+    expect(canonicalizeOrigin('localhost:3000')).toBe('https://localhost:3000');
+    expect(canonicalizeOrigin('http://127.0.0.1:8080/login')).toBe('http://127.0.0.1:8080');
+    expect(() => canonicalizeOrigin('javascript:1234@evil.com')).toThrow();
+    expect(() => canonicalizeOrigin('data:text/html,@evil.com')).toThrow();
+    expect(() => canonicalizeOrigin('https://user:pass@evil.com')).toThrow();
+    expect(() => canonicalizeOrigin('null')).toThrow();
+
+    await expect(
+      deriveMasterWrappingKey('Password-Valid-123', generateMasterSalt(), { m: 16 }),
+    ).rejects.toThrow(/fuera de rango/);
+
+    const { vault, sessionKeys } = await createNewVault('Header-Check-Master-2026!', TEST_KDF);
+    const badVersion = structuredClone(vault) as unknown as { header: { version: number } };
+    badVersion.header.version = 99;
+    expect(verifyVaultIntegrity(badVersion as typeof vault)).toBe(false);
+
+    await expect(
+      sealCredentialEntry(sessionKeys, {
+        id: 'bad|id',
+        portalName: 'Test',
+        origin: 'https://test.example.com',
+        loginUrl: 'https://test.example.com',
+        username: 'u',
+        password: 'p',
+        autoFillPreferred: false,
+      }),
+    ).rejects.toThrow();
+
+    const sealed = await sealCredentialEntry(sessionKeys, {
+      id: 'cred-user-check',
+      portalName: 'Test',
+      origin: 'https://test.example.com',
+      loginUrl: 'https://test.example.com',
+      username: 'alice',
+      password: 'Secret#Password1',
+      autoFillPreferred: false,
+    });
+    const mismatchedUser = { ...sealed, username: 'bob' };
+    await expect(unsealCredentialEntry(sessionKeys, mismatchedUser)).rejects.toThrow(/usuario/);
   });
 });

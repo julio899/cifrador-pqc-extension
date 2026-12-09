@@ -14,6 +14,7 @@ import {
   base64ToBytes,
   bytesToBase64,
   bytesToHex,
+  bytesToUtf8,
   canonicalJsonStringify,
   randomBytes,
   utf8ToBytes,
@@ -27,8 +28,14 @@ import {
   verifyVaultDigest,
 } from './pqc.js';
 
-const ML_DSA_87_PUBLIC_KEY_BYTES = 2592;
-const ML_DSA_87_SIGNATURE_BYTES = 4627;
+const MAX_SAFE_TIMESTAMP_MS = 8.64e15;
+const ALLOWED_ARMOR_HEADERS = new Set([
+  'Suite',
+  'Title',
+  'Signed-At',
+  'Signer-DSA87-SHA384',
+  'Digest-SHA384',
+]);
 
 const ARMOR_BEGIN_MSG = '-----BEGIN AEGIS PQC SIGNED MESSAGE-----';
 const ARMOR_BEGIN_SIG = '-----BEGIN AEGIS PQC SIGNATURE-----';
@@ -58,6 +65,43 @@ function normalizeNoteTitle(rawTitle: string): string {
 
 function normalizeNoteContent(rawContent: string): string {
   return rawContent.replace(/\r\n/g, '\n');
+}
+
+function isValidTimestampMs(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    Math.abs(value) <= MAX_SAFE_TIMESTAMP_MS
+  );
+}
+
+function safeFormatIsoTimestamp(value: number): string | null {
+  if (!isValidTimestampMs(value)) {
+    return null;
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  return date.toISOString();
+}
+
+function hasDangerousKeys(value: unknown): boolean {
+  if (Array.isArray(value)) {
+    return value.some(hasDangerousKeys);
+  }
+  if (value !== null && typeof value === 'object') {
+    for (const key of Object.keys(value)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+        return true;
+      }
+      if (hasDangerousKeys((value as Record<string, unknown>)[key])) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function buildNoteAad(noteId: string, title: string): string {
@@ -99,8 +143,14 @@ export function createSignedMessageEnvelope(
   }
 
   const mlDsaPkBytes = base64ToBytes(mlDsaPkBase64);
+  if (mlDsaPkBytes.length !== CNSA2_CONSTANTS.ML_DSA_87_PUBLIC_KEY_BYTES) {
+    throw new Error('Longitud de llave pública ML-DSA-87 inválida (se esperan 2592 bytes)');
+  }
   const signerDsaFingerprintSha384 = computeSigningKeyFingerprint(mlDsaPkBytes);
   const signedAt = input.signedAt ?? Date.now();
+  if (!isValidTimestampMs(signedAt)) {
+    throw new Error('Marca de tiempo inválida en el mensaje firmado');
+  }
 
   const payload: SignedMessagePayload = {
     domain: 'AEGIS-PQC-SIGNED-NOTE-V1',
@@ -141,6 +191,9 @@ export async function sealSignedNoteEntry(
     updatedAt?: number;
   },
 ): Promise<EncryptedNoteEntry> {
+  if (!input.id || input.id.includes('|')) {
+    throw new Error('Identificador de nota inválido');
+  }
   const title = normalizeNoteTitle(input.title);
   const content = normalizeNoteContent(input.content);
   if (!title) {
@@ -151,12 +204,13 @@ export async function sealSignedNoteEntry(
   }
 
   const mlKemEk = base64ToBytes(sessionKeys.mlKemEk);
-  const mlDsaSk = base64ToBytes(sessionKeys.mlDsaSk);
   const entrySalt = randomBytes(CNSA2_CONSTANTS.SALT_BYTES);
   const now = Date.now();
 
+  let mlDsaSk: Uint8Array | undefined;
   let entryKey: Uint8Array | undefined;
   try {
+    mlDsaSk = base64ToBytes(sessionKeys.mlDsaSk);
     const envelope = createSignedMessageEnvelope(sessionKeys.mlDsaPk, mlDsaSk, {
       title,
       content,
@@ -208,12 +262,12 @@ export async function unsealSignedNoteEntry(
   sessionKeys: UnlockedSessionKeys,
   entry: EncryptedNoteEntry,
 ): Promise<RevealedNote> {
-  const mlKemDk = base64ToBytes(sessionKeys.mlKemDk);
-  const kemCiphertext = base64ToBytes(entry.kemCiphertext);
-  const entrySalt = base64ToBytes(entry.entrySalt);
-
+  let mlKemDk: Uint8Array | undefined;
   let entryKey: Uint8Array | undefined;
   try {
+    mlKemDk = base64ToBytes(sessionKeys.mlKemDk);
+    const kemCiphertext = base64ToBytes(entry.kemCiphertext);
+    const entrySalt = base64ToBytes(entry.entrySalt);
     entryKey = kemDecapsulateEntryKey(
       kemCiphertext,
       mlKemDk,
@@ -273,6 +327,10 @@ export async function unsealSignedNoteEntry(
 export function formatArmoredSignedMessage(envelope: SignedMessageEnvelope): string {
   const title = normalizeNoteTitle(envelope.payload.title);
   const content = normalizeNoteContent(envelope.payload.content);
+  const signedAtIso = safeFormatIsoTimestamp(envelope.payload.signedAt);
+  if (!signedAtIso) {
+    throw new Error('Marca de tiempo inválida en el mensaje firmado');
+  }
   const block: ArmoredSignatureBlock = {
     v: 1,
     title,
@@ -290,7 +348,7 @@ export function formatArmoredSignedMessage(envelope: SignedMessageEnvelope): str
     ARMOR_BEGIN_MSG,
     'Suite: NSA-CNSA-2.0 (ML-DSA-87 / SHA-512)',
     `Title: ${title}`,
-    `Signed-At: ${new Date(envelope.payload.signedAt).toISOString()}`,
+    `Signed-At: ${signedAtIso}`,
     `Signer-DSA87-SHA384: ${envelope.payload.signerDsaFingerprintSha384}`,
     `Digest-SHA384: ${envelope.contentSha384}`,
     '',
@@ -309,20 +367,23 @@ function verifySignedMessageEnvelope(
     if (
       !envelope ||
       typeof envelope !== 'object' ||
+      Array.isArray(envelope) ||
       envelope.format !== 'AEGIS-PQC-CNSA2-SIGNED-MESSAGE' ||
       envelope.version !== 1 ||
       envelope.suite !== 'NSA-CNSA-2.0' ||
       envelope.algorithm !== 'ML-DSA-87-SHA512' ||
       !envelope.payload ||
+      typeof envelope.payload !== 'object' ||
+      Array.isArray(envelope.payload) ||
       envelope.payload.domain !== 'AEGIS-PQC-SIGNED-NOTE-V1' ||
       typeof envelope.payload.title !== 'string' ||
       typeof envelope.payload.content !== 'string' ||
-      typeof envelope.payload.signedAt !== 'number' ||
-      !Number.isFinite(envelope.payload.signedAt) ||
+      !isValidTimestampMs(envelope.payload.signedAt) ||
       typeof envelope.payload.signerDsaFingerprintSha384 !== 'string' ||
       typeof envelope.contentSha384 !== 'string' ||
       typeof envelope.mlDsa87Pk !== 'string' ||
-      typeof envelope.signatureMlDsa87 !== 'string'
+      typeof envelope.signatureMlDsa87 !== 'string' ||
+      hasDangerousKeys(envelope)
     ) {
       return {
         valid: false,
@@ -333,14 +394,14 @@ function verifySignedMessageEnvelope(
 
     const mlDsaPk = base64ToBytes(envelope.mlDsa87Pk);
     const sig = base64ToBytes(envelope.signatureMlDsa87);
-    if (mlDsaPk.length !== ML_DSA_87_PUBLIC_KEY_BYTES) {
+    if (mlDsaPk.length !== CNSA2_CONSTANTS.ML_DSA_87_PUBLIC_KEY_BYTES) {
       return {
         valid: false,
         trustedOwnVault: false,
         error: 'Longitud de llave pública ML-DSA-87 inválida (se esperan 2592 bytes)',
       };
     }
-    if (sig.length !== ML_DSA_87_SIGNATURE_BYTES) {
+    if (sig.length !== CNSA2_CONSTANTS.ML_DSA_87_SIGNATURE_BYTES) {
       return {
         valid: false,
         trustedOwnVault: false,
@@ -394,7 +455,7 @@ function verifySignedMessageEnvelope(
 }
 
 function parseArmoredHeaders(headerText: string): Record<string, string> {
-  const headers: Record<string, string> = {};
+  const headers = Object.create(null) as Record<string, string>;
   for (const line of headerText.split('\n')) {
     const colonIdx = line.indexOf(':');
     if (colonIdx <= 0) {
@@ -402,6 +463,12 @@ function parseArmoredHeaders(headerText: string): Record<string, string> {
     }
     const key = line.slice(0, colonIdx).trim();
     const val = line.slice(colonIdx + 1).trim();
+    if (!ALLOWED_ARMOR_HEADERS.has(key)) {
+      throw new Error('Cabecera no reconocida en el bloque firmado');
+    }
+    if (Object.prototype.hasOwnProperty.call(headers, key)) {
+      throw new Error('Cabecera duplicada en el bloque firmado');
+    }
     headers[key] = val;
   }
   return headers;
@@ -475,7 +542,7 @@ function parseAndVerifyArmoredMessage(
 
   let sigMeta: ArmoredSignatureBlock;
   try {
-    const decodedJson = new TextDecoder().decode(base64ToBytes(signatureBase64Raw));
+    const decodedJson = bytesToUtf8(base64ToBytes(signatureBase64Raw));
     sigMeta = JSON.parse(decodedJson) as ArmoredSignatureBlock;
   } catch {
     return {
@@ -485,12 +552,15 @@ function parseAndVerifyArmoredMessage(
     };
   }
 
+  const expectedSignedAtIso = safeFormatIsoTimestamp(sigMeta?.signedAt);
   if (
     !sigMeta ||
+    typeof sigMeta !== 'object' ||
+    Array.isArray(sigMeta) ||
+    hasDangerousKeys(sigMeta) ||
     sigMeta.v !== 1 ||
     typeof sigMeta.title !== 'string' ||
-    typeof sigMeta.signedAt !== 'number' ||
-    !Number.isFinite(sigMeta.signedAt) ||
+    !expectedSignedAtIso ||
     typeof sigMeta.fp !== 'string' ||
     typeof sigMeta.digest !== 'string' ||
     typeof sigMeta.pk !== 'string' ||
@@ -505,7 +575,7 @@ function parseAndVerifyArmoredMessage(
 
   if (
     headers['Title'] !== sigMeta.title ||
-    headers['Signed-At'] !== new Date(sigMeta.signedAt).toISOString() ||
+    headers['Signed-At'] !== expectedSignedAtIso ||
     headers['Signer-DSA87-SHA384'] !== sigMeta.fp ||
     headers['Digest-SHA384'] !== sigMeta.digest
   ) {

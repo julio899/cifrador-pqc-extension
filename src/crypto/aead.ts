@@ -5,8 +5,8 @@ import {
   bytesToBase64,
   bytesToUtf8,
   randomBytes,
-  toArrayBuffer,
   utf8ToBytes,
+  withArrayBuffer,
 } from './encoding.js';
 
 /**
@@ -20,24 +20,36 @@ export async function encryptAes256Gcm(
   if (keyBytes.length !== CNSA2_CONSTANTS.AES_KEY_BYTES) {
     throw new Error('AES-256-GCM requiere una clave de exactamente 256 bits');
   }
+  if (typeof aadString !== 'string' || aadString.length === 0) {
+    throw new Error('AES-256-GCM requiere AAD obligatorio no vacío');
+  }
   const iv = randomBytes(CNSA2_CONSTANTS.GCM_IV_BYTES);
-  const cryptoKey = await crypto.subtle.importKey(
-    'raw',
-    toArrayBuffer(keyBytes),
-    { name: 'AES-GCM', length: CNSA2_CONSTANTS.AES_KEY_BITS },
-    false,
-    ['encrypt'],
+  const aadBytes = utf8ToBytes(aadString);
+  const cryptoKey = await withArrayBuffer(keyBytes, (keyBuf) =>
+    crypto.subtle.importKey(
+      'raw',
+      keyBuf,
+      { name: 'AES-GCM', length: CNSA2_CONSTANTS.AES_KEY_BITS },
+      false,
+      ['encrypt'],
+    ),
   );
 
-  const encrypted = await crypto.subtle.encrypt(
-    {
-      name: 'AES-GCM',
-      iv: toArrayBuffer(iv),
-      additionalData: toArrayBuffer(utf8ToBytes(aadString)),
-      tagLength: CNSA2_CONSTANTS.GCM_TAG_BITS,
-    },
-    cryptoKey,
-    toArrayBuffer(plaintextBytes),
+  const encrypted = await withArrayBuffer(iv, (ivBuf) =>
+    withArrayBuffer(aadBytes, (aadBuf) =>
+      withArrayBuffer(plaintextBytes, (plainBuf) =>
+        crypto.subtle.encrypt(
+          {
+            name: 'AES-GCM',
+            iv: ivBuf,
+            additionalData: aadBuf,
+            tagLength: CNSA2_CONSTANTS.GCM_TAG_BITS,
+          },
+          cryptoKey,
+          plainBuf,
+        ),
+      ),
+    ),
   );
 
   return {
@@ -57,26 +69,47 @@ export async function decryptAes256Gcm(
   if (keyBytes.length !== CNSA2_CONSTANTS.AES_KEY_BYTES) {
     throw new Error('AES-256-GCM requiere una clave de exactamente 256 bits');
   }
+  if (typeof aadString !== 'string' || aadString.length === 0) {
+    throw new Error('AES-256-GCM requiere AAD obligatorio no vacío');
+  }
+  if (!blob || typeof blob !== 'object' || typeof blob.iv !== 'string' || typeof blob.ciphertext !== 'string') {
+    throw new Error('Blob AES-256-GCM inválido');
+  }
   const iv = base64ToBytes(blob.iv);
+  if (iv.length !== CNSA2_CONSTANTS.GCM_IV_BYTES) {
+    throw new Error('IV AES-256-GCM inválido: debe ser exactamente de 96 bits');
+  }
   const ciphertext = base64ToBytes(blob.ciphertext);
+  if (ciphertext.length < CNSA2_CONSTANTS.GCM_TAG_BYTES) {
+    throw new Error('Ciphertext AES-256-GCM truncado');
+  }
 
-  const cryptoKey = await crypto.subtle.importKey(
-    'raw',
-    toArrayBuffer(keyBytes),
-    { name: 'AES-GCM', length: CNSA2_CONSTANTS.AES_KEY_BITS },
-    false,
-    ['decrypt'],
+  const aadBytes = utf8ToBytes(aadString);
+  const cryptoKey = await withArrayBuffer(keyBytes, (keyBuf) =>
+    crypto.subtle.importKey(
+      'raw',
+      keyBuf,
+      { name: 'AES-GCM', length: CNSA2_CONSTANTS.AES_KEY_BITS },
+      false,
+      ['decrypt'],
+    ),
   );
 
-  const decrypted = await crypto.subtle.decrypt(
-    {
-      name: 'AES-GCM',
-      iv: toArrayBuffer(iv),
-      additionalData: toArrayBuffer(utf8ToBytes(aadString)),
-      tagLength: CNSA2_CONSTANTS.GCM_TAG_BITS,
-    },
-    cryptoKey,
-    toArrayBuffer(ciphertext),
+  const decrypted = await withArrayBuffer(iv, (ivBuf) =>
+    withArrayBuffer(aadBytes, (aadBuf) =>
+      withArrayBuffer(ciphertext, (ctBuf) =>
+        crypto.subtle.decrypt(
+          {
+            name: 'AES-GCM',
+            iv: ivBuf,
+            additionalData: aadBuf,
+            tagLength: CNSA2_CONSTANTS.GCM_TAG_BITS,
+          },
+          cryptoKey,
+          ctBuf,
+        ),
+      ),
+    ),
   );
 
   return new Uint8Array(decrypted);

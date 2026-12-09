@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  TRANSLATION_CATALOGS,
   detectDefaultLanguage,
   isSupportedLanguage,
   translate,
@@ -80,7 +81,12 @@ export function I18nProvider({
   const formatError = useCallback(
     (err: unknown, fallbackKey: TranslationKey) => {
       if (err instanceof Error && err.message) {
-        return translateSystemMessage(err.message, lang);
+        const isKnownSystemError =
+          Object.prototype.hasOwnProperty.call(TRANSLATION_CATALOGS.es.systemErrors, err.message) ||
+          err.message.startsWith('Protocolo no soportado para credenciales: ');
+        if (isKnownSystemError) {
+          return translateSystemMessage(err.message, lang);
+        }
       }
       return translate(lang, fallbackKey);
     },

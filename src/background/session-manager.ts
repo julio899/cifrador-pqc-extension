@@ -1,16 +1,20 @@
-import { resolveLanguage } from '../shared/i18n.js';
+import { isSupportedLanguage, resolveLanguage } from '../shared/i18n.js';
 import {
   DEFAULT_SETTINGS,
   type ExtensionSettings,
+  type ListDensity,
   type StoredVault,
+  type ThemeMode,
   type UnlockedSessionKeys,
 } from '../shared/types.js';
+import { parseStrictHttpOrigin } from './origin-guard.js';
 
 const STORAGE_KEYS = {
   VAULT: 'aegis_vault_v1',
   SETTINGS: 'aegis_settings_v1',
   LOCKOUT: 'aegis_lockout_v1',
   SESSION_KEYS: 'aegis_session_keys_v1',
+  SESSION_ACTIVITY: 'aegis_session_activity_v1',
 } as const;
 
 export const ALARM_NAMES = {
@@ -21,6 +25,96 @@ export const ALARM_NAMES = {
 interface LockoutState {
   failedAttempts: number;
   lockedUntil?: number;
+}
+
+const VALID_THEMES: ReadonlySet<ThemeMode> = new Set(['dark', 'light', 'system']);
+const VALID_DENSITIES: ReadonlySet<ListDensity> = new Set(['comfortable', 'compact']);
+
+let operationQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Serializa operaciones de bóveda, sesión y ajustes para evitar condiciones de
+ * carrera Read-Modify-Write y bloqueos/desbloqueos intercalados.
+ */
+export function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
+  const next = operationQueue.then(fn, fn);
+  operationQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+export function sanitizeSettings(raw: unknown): ExtensionSettings {
+  const stored =
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as Partial<ExtensionSettings>)
+      : {};
+
+  const autoLockMinutes =
+    typeof stored.autoLockMinutes === 'number' &&
+    Number.isInteger(stored.autoLockMinutes) &&
+    stored.autoLockMinutes >= 0 &&
+    stored.autoLockMinutes <= 1440
+      ? stored.autoLockMinutes
+      : DEFAULT_SETTINGS.autoLockMinutes;
+
+  const clipboardClearSeconds =
+    typeof stored.clipboardClearSeconds === 'number' &&
+    Number.isInteger(stored.clipboardClearSeconds) &&
+    stored.clipboardClearSeconds >= 0 &&
+    stored.clipboardClearSeconds <= 3600
+      ? stored.clipboardClearSeconds
+      : DEFAULT_SETTINGS.clipboardClearSeconds;
+
+  const revealTimeoutSeconds =
+    typeof stored.revealTimeoutSeconds === 'number' &&
+    Number.isInteger(stored.revealTimeoutSeconds) &&
+    stored.revealTimeoutSeconds >= 1 &&
+    stored.revealTimeoutSeconds <= 300
+      ? stored.revealTimeoutSeconds
+      : DEFAULT_SETTINGS.revealTimeoutSeconds;
+
+  const excludedOrigins = Array.isArray(stored.excludedOrigins)
+    ? Array.from(
+        new Set(
+          stored.excludedOrigins
+            .filter((item): item is string => typeof item === 'string')
+            .map((item) => parseStrictHttpOrigin(item)?.origin)
+            .filter((item): item is string => Boolean(item)),
+        ),
+      )
+    : DEFAULT_SETTINGS.excludedOrigins;
+
+  return {
+    autoFillEnabled:
+      typeof stored.autoFillEnabled === 'boolean'
+        ? stored.autoFillEnabled
+        : DEFAULT_SETTINGS.autoFillEnabled,
+    strictHttpsAutoFill:
+      typeof stored.strictHttpsAutoFill === 'boolean'
+        ? stored.strictHttpsAutoFill
+        : DEFAULT_SETTINGS.strictHttpsAutoFill,
+    promptSaveCredentials:
+      typeof stored.promptSaveCredentials === 'boolean'
+        ? stored.promptSaveCredentials
+        : DEFAULT_SETTINGS.promptSaveCredentials,
+    autoLockMinutes,
+    clipboardClearSeconds,
+    revealTimeoutSeconds,
+    theme:
+      typeof stored.theme === 'string' && VALID_THEMES.has(stored.theme as ThemeMode)
+        ? (stored.theme as ThemeMode)
+        : DEFAULT_SETTINGS.theme,
+    density:
+      typeof stored.density === 'string' && VALID_DENSITIES.has(stored.density as ListDensity)
+        ? (stored.density as ListDensity)
+        : DEFAULT_SETTINGS.density,
+    language: isSupportedLanguage(stored.language)
+      ? stored.language
+      : resolveLanguage(stored.language),
+    excludedOrigins,
+  };
 }
 
 export async function enforceTrustedSessionStorage(): Promise<void> {
@@ -42,27 +136,67 @@ export async function saveStoredVault(vault: StoredVault): Promise<void> {
 
 export async function loadSettings(): Promise<ExtensionSettings> {
   const result = await chrome.storage.local.get(STORAGE_KEYS.SETTINGS);
-  const stored = result[STORAGE_KEYS.SETTINGS] as Partial<ExtensionSettings> | undefined;
-  const language = resolveLanguage(stored?.language);
-  return { ...DEFAULT_SETTINGS, ...stored, language };
+  return sanitizeSettings(result[STORAGE_KEYS.SETTINGS]);
 }
 
 export async function saveSettings(settings: ExtensionSettings): Promise<void> {
-  await chrome.storage.local.set({ [STORAGE_KEYS.SETTINGS]: settings });
+  await chrome.storage.local.set({ [STORAGE_KEYS.SETTINGS]: sanitizeSettings(settings) });
 }
 
 export async function getSessionKeys(): Promise<UnlockedSessionKeys | null> {
   const result = await chrome.storage.session.get(STORAGE_KEYS.SESSION_KEYS);
-  return (result[STORAGE_KEYS.SESSION_KEYS] as UnlockedSessionKeys | undefined) ?? null;
+  const raw = result[STORAGE_KEYS.SESSION_KEYS] as UnlockedSessionKeys | null | undefined;
+  return raw ?? null;
 }
 
 export async function setSessionKeys(keys: UnlockedSessionKeys): Promise<void> {
   await enforceTrustedSessionStorage();
-  await chrome.storage.session.set({ [STORAGE_KEYS.SESSION_KEYS]: keys });
+  const now = Date.now();
+  const stamped: UnlockedSessionKeys = {
+    ...keys,
+    lastActivityAt: keys.lastActivityAt ?? now,
+  };
+  await chrome.storage.session.set({
+    [STORAGE_KEYS.SESSION_KEYS]: stamped,
+    [STORAGE_KEYS.SESSION_ACTIVITY]: now,
+  });
+}
+
+export async function getLastSessionActivity(keys: UnlockedSessionKeys): Promise<number> {
+  const result = await chrome.storage.session.get(STORAGE_KEYS.SESSION_ACTIVITY);
+  const stored = result[STORAGE_KEYS.SESSION_ACTIVITY];
+  if (typeof stored === 'number' && Number.isFinite(stored)) {
+    return stored;
+  }
+  return keys.lastActivityAt ?? keys.unlockedAt;
+}
+
+export async function touchSessionActivity(): Promise<void> {
+  await chrome.storage.session.set({
+    [STORAGE_KEYS.SESSION_ACTIVITY]: Date.now(),
+  });
+}
+
+export function isSessionExpired(
+  settings: ExtensionSettings,
+  lastActivityAt: number,
+  now = Date.now(),
+): boolean {
+  if (settings.autoLockMinutes <= 0) {
+    return false;
+  }
+  if (!Number.isFinite(lastActivityAt)) {
+    return true;
+  }
+  return now - lastActivityAt >= settings.autoLockMinutes * 60_000;
 }
 
 export async function clearSessionKeys(): Promise<void> {
-  await chrome.storage.session.remove(STORAGE_KEYS.SESSION_KEYS);
+  await chrome.storage.session.set({
+    [STORAGE_KEYS.SESSION_KEYS]: null,
+    [STORAGE_KEYS.SESSION_ACTIVITY]: null,
+  });
+  await chrome.storage.session.remove([STORAGE_KEYS.SESSION_KEYS, STORAGE_KEYS.SESSION_ACTIVITY]);
   await chrome.alarms.clear(ALARM_NAMES.AUTO_LOCK);
 }
 

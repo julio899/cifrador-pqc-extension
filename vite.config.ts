@@ -4,6 +4,8 @@ import tailwindcss from '@tailwindcss/vite';
 import { resolve } from 'node:path';
 import { build as esbuild } from 'esbuild';
 
+const rootDir = import.meta.dirname;
+
 /**
  * Compila el Content Script como un bundle IIFE autocontenido sin imports ESM externos,
  * requisito indispensable para Manifest V3 en páginas web arbitrarias.
@@ -13,14 +15,15 @@ function contentScriptIifePlugin() {
     name: 'build-content-script-iife',
     async writeBundle() {
       await esbuild({
-        entryPoints: [resolve(__dirname, 'src/content/index.ts')],
+        entryPoints: [resolve(rootDir, 'src/content/index.ts')],
         bundle: true,
         format: 'iife',
         platform: 'browser',
         target: 'chrome120',
         minify: true,
+        sourcemap: false,
         loader: { '.svg': 'text' },
-        outfile: resolve(__dirname, 'dist/content.js'),
+        outfile: resolve(rootDir, 'dist/content.js'),
       });
     },
   };
@@ -31,12 +34,13 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    sourcemap: false,
     target: 'chrome120',
     rollupOptions: {
       input: {
-        popup: resolve(__dirname, 'popup.html'),
-        options: resolve(__dirname, 'options.html'),
-        background: resolve(__dirname, 'src/background/index.ts'),
+        popup: resolve(rootDir, 'popup.html'),
+        options: resolve(rootDir, 'options.html'),
+        background: resolve(rootDir, 'src/background/index.ts'),
       },
       output: {
         entryFileNames: (chunkInfo) => {

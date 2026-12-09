@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Eye, EyeOff, KeyRound } from 'lucide-react';
 import { estimatePasswordEntropyBits } from '../../crypto/password-generator.js';
 import type { VaultStatusResponse } from '../../shared/types.js';
@@ -21,6 +21,7 @@ export function OnboardingView({ initialImportMode = false, onComplete }: Props)
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [importMode, setImportMode] = useState(initialImportMode);
+  const submittingRef = useRef(false);
 
   const entropy = estimatePasswordEntropyBits(masterPassword);
   const strengthLabel =
@@ -32,6 +33,7 @@ export function OnboardingView({ initialImportMode = false, onComplete }: Props)
 
   async function handleCreate(e: FormEvent) {
     e.preventDefault();
+    if (loading || submittingRef.current) return;
     setError(null);
     if (masterPassword.length < 10) {
       setError(t('onboarding.errMinLength'));
@@ -42,16 +44,21 @@ export function OnboardingView({ initialImportMode = false, onComplete }: Props)
       return;
     }
 
+    submittingRef.current = true;
     setLoading(true);
     try {
       const res = await callRpc<{ ok: true; status: VaultStatusResponse }>({
         type: 'VAULT_INITIALIZE',
         masterPassword,
       });
+      setMasterPassword('');
+      setConfirmPassword('');
+      setShowPwd(false);
       onComplete(res.status);
     } catch (err) {
       setError(formatError(err, 'onboarding.errInitFallback'));
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   }
@@ -106,6 +113,9 @@ export function OnboardingView({ initialImportMode = false, onComplete }: Props)
             type="button"
             onClick={() => {
               setImportMode(true);
+              setMasterPassword('');
+              setConfirmPassword('');
+              setShowPwd(false);
               setError(null);
             }}
             className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-medium border transition cursor-pointer ${

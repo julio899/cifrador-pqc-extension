@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Dices,
   FileSignature,
@@ -36,23 +36,34 @@ export function App() {
   const [tab, setTab] = useState<ActiveTab>(restoreView ? 'settings' : 'vault');
   const [pendingGeneratedPassword, setPendingGeneratedPassword] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const refreshSeqRef = useRef(0);
+  const lockBusyRef = useRef(false);
 
   const showToast = useCallback((msg: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
     setToast(msg);
-    window.setTimeout(() => {
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
       setToast((curr) => (curr === msg ? null : curr));
     }, 2800);
   }, []);
 
   const refreshAll = useCallback(async () => {
+    const seq = ++refreshSeqRef.current;
     const statusRes = await callRpc<{ ok: true; status: VaultStatusResponse }>({
       type: 'VAULT_STATUS',
     });
+    if (seq !== refreshSeqRef.current) return;
+
     setStatus(statusRes.status);
 
     if (statusRes.status.unlocked) {
       const url = await getActiveTabUrl();
-      setActiveTabUrl(url);
+      if (seq !== refreshSeqRef.current) return;
+
       const [listRes, notesRes] = await Promise.all([
         callRpc<{
           ok: true;
@@ -69,12 +80,19 @@ export function App() {
           type: 'NOTES_LIST_MASKED',
         }),
       ]);
+      if (seq !== refreshSeqRef.current) return;
+
+      setActiveTabUrl(url);
       setCredentials(listRes.credentials);
       setActiveOrigin(listRes.activeOrigin);
       setNotes(notesRes.notes);
     } else {
       setCredentials([]);
       setNotes([]);
+      setActiveOrigin(undefined);
+      setActiveTabUrl(undefined);
+      setPendingGeneratedPassword(null);
+      setTab('vault');
     }
   }, []);
 
@@ -99,6 +117,10 @@ export function App() {
 
     chrome.storage?.onChanged?.addListener(handleStorageChange);
     return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
       unregisterClipboard();
       chrome.storage?.onChanged?.removeListener(handleStorageChange);
     };
@@ -116,13 +138,25 @@ export function App() {
   }, [status?.settings.theme]);
 
   async function handleLock() {
-    const res = await callRpc<{ ok: true; status: VaultStatusResponse }>({
-      type: 'VAULT_LOCK',
-    });
-    setStatus(res.status);
-    setCredentials([]);
-    setNotes([]);
-    setTab('vault');
+    if (lockBusyRef.current) return;
+    lockBusyRef.current = true;
+    refreshSeqRef.current += 1;
+    try {
+      const res = await callRpc<{ ok: true; status: VaultStatusResponse }>({
+        type: 'VAULT_LOCK',
+      });
+      setStatus(res.status);
+      setCredentials([]);
+      setNotes([]);
+      setActiveOrigin(undefined);
+      setActiveTabUrl(undefined);
+      setPendingGeneratedPassword(null);
+      setTab('vault');
+    } catch {
+      refreshAll().catch(() => {});
+    } finally {
+      lockBusyRef.current = false;
+    }
   }
 
   return (
@@ -250,7 +284,9 @@ function AppContent({
           {!isOptionsPage && (
             <button
               type="button"
-              onClick={() => chrome.runtime.openOptionsPage()}
+              onClick={() => {
+                Promise.resolve(chrome.runtime?.openOptionsPage?.()).catch(() => {});
+              }}
               title={t('app.openFullView')}
               aria-label={t('app.openFullView')}
               className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"

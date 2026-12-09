@@ -189,6 +189,7 @@ export interface UnlockedSessionKeys {
   fingerprintSha384: string;
   saltPreviewHex: string;
   unlockedAt: number;
+  lastActivityAt?: number;
 }
 
 export interface VaultStatusResponse {

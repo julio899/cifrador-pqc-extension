@@ -12,8 +12,48 @@ export class RpcError extends Error {
   }
 }
 
+let inPageClipboardClearTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+
+function clearInPageClipboardTimer(): void {
+  if (inPageClipboardClearTimer !== null) {
+    globalThis.clearTimeout(inPageClipboardClearTimer);
+    inPageClipboardClearTimer = null;
+  }
+}
+
+function clearClipboardBestEffort(): void {
+  if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
+    navigator.clipboard.writeText('').catch(() => {});
+  }
+}
+
 export async function callRpc<T extends RpcResponse>(request: RpcRequest): Promise<T> {
-  const response = (await chrome.runtime.sendMessage(request)) as RpcResponse;
+  if (typeof chrome === 'undefined' || typeof chrome.runtime?.sendMessage !== 'function') {
+    throw new RpcError('Sin respuesta del Service Worker');
+  }
+
+  let response: RpcResponse | undefined;
+  try {
+    response = (await chrome.runtime.sendMessage(request)) as RpcResponse | undefined;
+  } catch (err) {
+    const lastErrMsg = chrome.runtime.lastError?.message;
+    const rawMsg = lastErrMsg || (err instanceof Error ? err.message : '');
+    if (
+      !rawMsg ||
+      rawMsg.includes('Extension context invalidated') ||
+      rawMsg.includes('Receiving end does not exist') ||
+      rawMsg.includes('message port closed')
+    ) {
+      throw new RpcError('Sin respuesta del Service Worker');
+    }
+    throw new RpcError(rawMsg);
+  }
+
+  const lastErr = chrome.runtime.lastError;
+  if (lastErr?.message) {
+    throw new RpcError(lastErr.message);
+  }
+
   if (!response) {
     throw new RpcError('Sin respuesta del Service Worker');
   }
@@ -25,6 +65,9 @@ export async function callRpc<T extends RpcResponse>(request: RpcRequest): Promi
 
 export async function getActiveTabUrl(): Promise<string | undefined> {
   try {
+    if (typeof chrome === 'undefined' || typeof chrome.tabs?.query !== 'function') {
+      return undefined;
+    }
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     return tab?.url;
   } catch {
@@ -33,13 +76,22 @@ export async function getActiveTabUrl(): Promise<string | undefined> {
 }
 
 export function registerClipboardClearListener(): () => void {
+  if (typeof chrome === 'undefined' || !chrome.runtime?.onMessage) {
+    return () => {
+      clearInPageClipboardTimer();
+    };
+  }
   const listener = (msg: { type?: string }) => {
     if (msg?.type === 'INTERNAL_CLEAR_CLIPBOARD') {
-      navigator.clipboard.writeText('').catch(() => {});
+      clearInPageClipboardTimer();
+      clearClipboardBestEffort();
     }
   };
   chrome.runtime.onMessage.addListener(listener);
-  return () => chrome.runtime.onMessage.removeListener(listener);
+  return () => {
+    clearInPageClipboardTimer();
+    chrome.runtime?.onMessage?.removeListener(listener);
+  };
 }
 
 /**
@@ -50,9 +102,28 @@ export async function copySecretWithAutoClear(
   clipboardClearSeconds: number,
   lang: AppLanguage = 'es',
 ): Promise<string> {
+  if (typeof navigator === 'undefined' || typeof navigator.clipboard?.writeText !== 'function') {
+    throw new Error('No se pudo copiar al portapapeles');
+  }
   await navigator.clipboard.writeText(secret);
-  await callRpc({ type: 'CLIPBOARD_SCHEDULE_CLEAR' });
-  return clipboardClearSeconds > 0
-    ? translate(lang, 'clipboard.copiedWithTimer', { seconds: clipboardClearSeconds })
-    : translate(lang, 'clipboard.copiedPlain');
+
+  clearInPageClipboardTimer();
+  let scheduleError = false;
+  try {
+    await callRpc({ type: 'CLIPBOARD_SCHEDULE_CLEAR' });
+  } catch {
+    scheduleError = true;
+  }
+
+  if (clipboardClearSeconds > 0) {
+    inPageClipboardClearTimer = globalThis.setTimeout(() => {
+      inPageClipboardClearTimer = null;
+      clearClipboardBestEffort();
+    }, clipboardClearSeconds * 1000);
+    return scheduleError
+      ? translate(lang, 'clipboard.copiedInPageTimer', { seconds: clipboardClearSeconds })
+      : translate(lang, 'clipboard.copiedWithTimer', { seconds: clipboardClearSeconds });
+  }
+
+  return translate(lang, 'clipboard.copiedPlain');
 }
