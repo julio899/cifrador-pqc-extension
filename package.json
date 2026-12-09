@@ -1,6 +1,6 @@
 {
   "name": "aegis-pqc",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Aegis PQC — Bóveda de contraseñas poscuántica compatible con NSA CNSA 2.0 (ML-KEM-1024, ML-DSA-87, AES-256-GCM, SHA-384/512)",
   "type": "module",
