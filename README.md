@@ -206,3 +206,19 @@ La suite consta de **7 archivos de prueba (59 pruebas)**:
 
 - Nunca compartas ni subas archivos `.pqc-vault` junto con tu Clave Maestra ni llaves privadas de empaquetado (`*.pem`).
 - Al usar la arquitectura **Zero-Knowledge** sin servidores, la pérdida de la Clave Maestra sin un respaldo `.pqc-vault` impide descifrar la bóveda. Exporta respaldos periódicos desde **Configuración → Respaldo Cifrado (`.pqc-vault`)** y guárdalos en un medio seguro.
+
+---
+
+## Licencia
+
+Aegis PQC se distribuye bajo la **GNU General Public License v3.0 (GPL-3.0)**. Consulta el texto completo en [`LICENSE`](./LICENSE).
+
+---
+
+<div align="center">
+
+Si quieres contribuir y apoyar el desarrollo, puedes hacerlo si así lo deseas (web3 EVM):
+
+`0x63a77737e969a630ba1b48170eb6539ad5f3a444`
+
+</div>
