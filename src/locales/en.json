@@ -60,6 +60,7 @@
     "restorePrompt": "Restore from .pqc-vault backup?",
     "restoreSubmit": "Verify & restore vault",
     "footerKdf": "Argon2id + PBKDF2-SHA-512 + HKDF-SHA-512 · 256-bit Salt",
+    "footerLocal": "100% local encryption · Zero servers · Policy connect-src 'none'",
     "footerReassurance": "Everything is encrypted locally on your device. Only you hold the key — no one else can open your vault.",
     "footerOwnership": "You own your security. Never share or lose your Master Password — no one else has authority or should ever ask for it."
   },

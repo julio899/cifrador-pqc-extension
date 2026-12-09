@@ -164,6 +164,7 @@ export function UnlockView({ status, initialShowRestore = false, onUnlocked }: P
 
       <div className="pt-3 text-[11px] text-center text-[var(--text-secondary)]">
         <div>{t('unlock.footerKdf')}</div>
+        <div className="mt-1">{t('unlock.footerLocal')}</div>
         <div className="mt-1.5 flex items-center justify-center gap-1.5">
           <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
           <span>{t('unlock.footerReassurance')}</span>

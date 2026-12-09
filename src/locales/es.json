@@ -60,6 +60,7 @@
     "restorePrompt": "¿Restaurar desde respaldo .pqc-vault?",
     "restoreSubmit": "Verificar y restaurar bóveda",
     "footerKdf": "Argon2id + PBKDF2-SHA-512 + HKDF-SHA-512 · Salt 256 bits",
+    "footerLocal": "100% local encryption · Zero servers · Policy connect-src 'none'",
     "footerReassurance": "Todo se cifra localmente en tu dispositivo. Solo tú tienes la llave: nadie más puede abrir tu bóveda.",
     "footerOwnership": "Eres dueño de tu seguridad. Nunca compartas ni pierdas tu Clave Maestra; ninguna otra persona tiene potestad ni debe pedírtela jamás."
   },
