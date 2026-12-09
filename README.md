@@ -211,7 +211,17 @@ La suite consta de **7 archivos de prueba (59 pruebas)**:
 
 ## Licencia
 
-Aegis PQC se distribuye bajo la **GNU General Public License v3.0 (GPL-3.0)**. Consulta el texto completo en [`LICENSE`](./LICENSE).
+**Aegis PQC** — Copyright (C) 2026 Julio Vinachi
+
+Aegis PQC es software libre: puedes redistribuirlo y/o modificarlo bajo los términos de la **GNU General Public License** publicada por la Free Software Foundation, versión 3 de la Licencia.
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, version 3 of the License.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+El texto completo de la licencia está en [`LICENSE`](./LICENSE).
 
 ---
 
