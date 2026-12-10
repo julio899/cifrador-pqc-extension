@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { ExternalLink, Eye, EyeOff, KeyRound, Upload } from 'lucide-react';
 import type { BackupFileEnvelope } from '../../crypto/vault-envelope.js';
 import type { VaultStatusResponse } from '../../shared/types.js';
 import {
+  MAX_BACKUP_FILE_BYTES,
   isExtensionOptionsPage,
   openRestoreInOptionsPage,
   parseBackupFileText,
@@ -16,6 +17,7 @@ interface Props {
   submitLabel?: string;
   onRestored: (status: VaultStatusResponse) => void;
   onLockedUntil?: (lockedUntil?: number) => void;
+  onBusyChange?: (busy: boolean) => void;
 }
 
 export function RestoreBackupSection({
@@ -24,6 +26,7 @@ export function RestoreBackupSection({
   submitLabel,
   onRestored,
   onLockedUntil,
+  onBusyChange,
 }: Props) {
   const { t, formatError } = useI18n();
   const [backupFile, setBackupFile] = useState<BackupFileEnvelope | null>(null);
@@ -33,6 +36,8 @@ export function RestoreBackupSection({
   const [confirmOverwrite, setConfirmOverwrite] = useState(!requireOverwriteConfirm);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const submittingRef = useRef(false);
+  const fileReadSeqRef = useRef(0);
 
   const inOptionsPage = isExtensionOptionsPage();
 
@@ -58,7 +63,7 @@ export function RestoreBackupSection({
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (disabled || busy) return;
+    if (disabled || busy || submittingRef.current) return;
     if (!backupFile) {
       setError(t('restore.errSelectFileFirst'));
       return;
@@ -67,7 +72,9 @@ export function RestoreBackupSection({
       setError(t('restore.errConfirmOverwrite'));
       return;
     }
+    submittingRef.current = true;
     setBusy(true);
+    onBusyChange?.(true);
     setError(null);
     try {
       const res = await callRpc<{ ok: true; status: VaultStatusResponse }>({
@@ -76,6 +83,7 @@ export function RestoreBackupSection({
         masterPassword,
       });
       setMasterPassword('');
+      setShowPwd(false);
       setBackupFile(null);
       setFileName(null);
       if (requireOverwriteConfirm) {
@@ -88,7 +96,9 @@ export function RestoreBackupSection({
       }
       setError(formatError(err, 'restore.errImportFallback'));
     } finally {
+      submittingRef.current = false;
       setBusy(false);
+      onBusyChange?.(false);
     }
   }
 
@@ -104,17 +114,27 @@ export function RestoreBackupSection({
           accept=".pqc-vault,.json"
           className="hidden"
           onChange={async (e) => {
-            const file = e.target.files?.[0];
+            const inputEl = e.currentTarget;
+            const file = inputEl.files?.[0];
             if (!file) return;
+            const seq = ++fileReadSeqRef.current;
             try {
-              const parsed = parseBackupFileText(await file.text());
+              if (file.size > MAX_BACKUP_FILE_BYTES) {
+                throw new Error('El archivo de respaldo excede el tamaño máximo permitido (16 MB)');
+              }
+              const text = await file.text();
+              if (seq !== fileReadSeqRef.current) return;
+              const parsed = parseBackupFileText(text);
               setBackupFile(parsed);
               setFileName(file.name);
               setError(null);
             } catch (err) {
+              if (seq !== fileReadSeqRef.current) return;
               setBackupFile(null);
               setFileName(null);
               setError(formatError(err, 'restore.errInvalidFileFallback'));
+            } finally {
+              inputEl.value = '';
             }
           }}
         />

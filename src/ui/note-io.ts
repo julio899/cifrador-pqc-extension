@@ -2,14 +2,25 @@ import { formatArmoredSignedMessage } from '../crypto/signed-notes.js';
 import type { SignedMessageEnvelope } from '../shared/types.js';
 
 export function slugifyNoteTitle(title: string): string {
-  const slug = title
+  const slug = String(title ?? '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 36);
+    .slice(0, 36)
+    .replace(/-+$/g, '');
   return slug || 'nota';
+}
+
+function safeIsoDatePrefix(timestamp: number): string {
+  if (typeof timestamp === 'number' && Number.isFinite(timestamp)) {
+    const date = new Date(timestamp);
+    if (Number.isFinite(date.getTime())) {
+      return date.toISOString().slice(0, 10);
+    }
+  }
+  return new Date().toISOString().slice(0, 10);
 }
 
 function triggerBlobDownload(
@@ -37,7 +48,7 @@ export function downloadArmoredSignedNote(
   envelope: SignedMessageEnvelope,
   revokeDelayMs = 30_000,
 ): string {
-  const dateStr = new Date(envelope.payload.signedAt).toISOString().slice(0, 10);
+  const dateStr = safeIsoDatePrefix(envelope.payload.signedAt);
   const filename = `aegis-signed-note-${slugifyNoteTitle(envelope.payload.title)}-${dateStr}.txt`;
   return triggerBlobDownload(
     formatArmoredSignedMessage(envelope),
@@ -51,7 +62,7 @@ export function downloadJsonSignedNote(
   envelope: SignedMessageEnvelope,
   revokeDelayMs = 30_000,
 ): string {
-  const dateStr = new Date(envelope.payload.signedAt).toISOString().slice(0, 10);
+  const dateStr = safeIsoDatePrefix(envelope.payload.signedAt);
   const filename = `aegis-signed-note-${slugifyNoteTitle(envelope.payload.title)}-${dateStr}.pqc-note.json`;
   return triggerBlobDownload(
     JSON.stringify(envelope, null, 2),

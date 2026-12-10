@@ -160,4 +160,25 @@ describe('Generador de Contraseñas Seguras CSPRNG y Copiado', () => {
     const msgNoTimer = await copySecretWithAutoClear(generated, 0);
     expect(msgNoTimer).toBe('Copiada al portapapeles');
   });
+
+  it('maneja límites extremos de longitud y desactivación de todas las clases sin error', () => {
+    const fallbackAll = generateSecurePassword({
+      length: 0,
+      uppercase: false,
+      lowercase: false,
+      numbers: false,
+      symbols: false,
+    });
+    expect(fallbackAll.length).toBe(12);
+
+    const infLength = generateSecurePassword({
+      length: Number.POSITIVE_INFINITY,
+      uppercase: false,
+      lowercase: false,
+      numbers: false,
+      symbols: true,
+    });
+    expect(infLength.length).toBe(20);
+    expect(infLength).toMatch(/^[^a-zA-Z0-9]+$/);
+  });
 });

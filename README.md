@@ -130,14 +130,15 @@ La compilación genera la extensión lista en el directorio `dist/` (`manifest.j
 
 ### Cobertura de Pruebas (`tests/`)
 
-La suite consta de **6 archivos de prueba (36 pruebas)**:
+La suite consta de **7 archivos de prueba (59 pruebas)**:
 
-- `tests/crypto.test.ts` (11 pruebas): salts de 256 bits, cifrado/descifrado `ML-KEM-1024 + AES-256-GCM`, detección de manipulación con `ML-DSA-87`, protección AAD por origen, rotación de Clave Maestra, respaldos `.pqc-vault`, invariancia de JSON canónico tras reordenamiento en `chrome.storage.local` y compatibilidad con firmas heredadas.
-- `tests/signed-notes.test.ts` (4 pruebas): sellado y apertura de notas (`ML-KEM-1024 + AES-256-GCM + ML-DSA-87`), protección AAD por título, verificación externa de bloques blindados `AEGIS PQC SIGNED MESSAGE` y `.pqc-note.json`, rechazo ante manipulación de 1 carácter y descarga diferida en `note-io.ts`.
-- `tests/vault-workflow.test.ts` (7 pruebas): flujo E2E simulando `chrome.storage.local` con ordenamiento alfabético de llaves (creación de Clave Maestra, bloqueo explícito y por expiración de sesión, rechazo de operaciones bloqueadas, desbloqueo con Clave Maestra, *backoff* exponencial tras 3 fallos, rotación de clave, exportación y restauración sobre bóveda vacía y bloqueada, ciclo con KDF real de producción `64 MiB Argon2id + 600k PBKDF2-SHA-512` y ciclo completo de notas cifradas/firmadas).
-- `tests/password-generator.test.ts` (5 pruebas): longitudes mínimas/máximas y `NaN`, garantías de categorías, modo `avoidAmbiguous`, unicidad estadística y `copySecretWithAutoClear`.
-- `tests/backup-io.test.ts` (4 pruebas): descarga DOM diferida de `.pqc-vault`, validación de formato de respaldo y propagación de `lockedUntil` en `RpcError`.
-- `tests/security.test.ts` (5 pruebas): validación de origen HTTPS, bloqueo de *iframes* cross-origin, HTTP inseguro, `localhost` y orígenes excluidos.
+- `tests/crypto.test.ts` (14 pruebas): salts de 256 bits, cifrado/descifrado `ML-KEM-1024 + AES-256-GCM`, detección de manipulación con `ML-DSA-87`, protección AAD por origen, rotación de Clave Maestra, respaldos `.pqc-vault` en versiones `1` y `2` (KDF + `mlDsaPk` autenticados en `buildBackupAadV2`), invariancia de JSON canónico anti-`__proto__` tras reordenamiento en `chrome.storage.local` y compatibilidad con firmas heredadas.
+- `tests/signed-notes.test.ts` (5 pruebas): sellado y apertura de notas (`ML-KEM-1024 + AES-256-GCM + ML-DSA-87`), protección AAD por título, verificación externa de bloques blindados `AEGIS PQC SIGNED MESSAGE` y `.pqc-note.json`, rechazo ante manipulación de 1 carácter y descarga diferida en `note-io.ts`.
+- `tests/vault-workflow.test.ts` (12 pruebas): flujo E2E simulando `chrome.storage.local` con ordenamiento alfabético de llaves (creación de Clave Maestra, bloqueo explícito y por expiración de sesión, rechazo de operaciones bloqueadas, desbloqueo con Clave Maestra, *backoff* exponencial tras 3 fallos, rotación de clave, exportación y restauración sobre bóveda vacía y bloqueada, ciclo con KDF real de producción `64 MiB Argon2id + 600k PBKDF2-SHA-512` y ciclo completo de notas cifradas/firmadas).
+- `tests/password-generator.test.ts` (6 pruebas): longitudes mínimas/máximas y `NaN`, garantías de categorías, modo `avoidAmbiguous`, unicidad estadística y `copySecretWithAutoClear`.
+- `tests/backup-io.test.ts` (8 pruebas): descarga DOM diferida de `.pqc-vault`, límite de 16 MiB (`MAX_BACKUP_FILE_BYTES`), reviver anti-prototype pollution, validación estricta de formato de respaldo (`version: 1 | 2`) y propagación de `lockedUntil` en `RpcError`.
+- `tests/security.test.ts` (9 pruebas): validación de origen HTTPS, guardia de origen estricta (`frameId === 0`, `sender.origin`/`sender.url`), bloqueo de *iframes* cross-origin, HTTP inseguro, `localhost` y orígenes excluidos.
+- `tests/i18n.test.ts` (5 pruebas): paridad de claves y plantillas entre `es.json`/`en.json`, lookups seguros con `Object.prototype.hasOwnProperty.call` y ausencia de colisiones por interpolación.
 
 ---
 
@@ -205,3 +206,29 @@ La suite consta de **6 archivos de prueba (36 pruebas)**:
 
 - Nunca compartas ni subas archivos `.pqc-vault` junto con tu Clave Maestra ni llaves privadas de empaquetado (`*.pem`).
 - Al usar la arquitectura **Zero-Knowledge** sin servidores, la pérdida de la Clave Maestra sin un respaldo `.pqc-vault` impide descifrar la bóveda. Exporta respaldos periódicos desde **Configuración → Respaldo Cifrado (`.pqc-vault`)** y guárdalos en un medio seguro.
+
+---
+
+## Licencia
+
+**Aegis PQC** — Copyright (C) 2026 Julio Vinachi
+
+Aegis PQC es software libre: puedes redistribuirlo y/o modificarlo bajo los términos de la **GNU General Public License** publicada por la Free Software Foundation, versión 3 de la Licencia.
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, version 3 of the License.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+El texto completo de la licencia está en [`LICENSE`](./LICENSE).
+
+---
+
+<div align="center">
+
+Si quieres contribuir y apoyar el desarrollo, puedes hacerlo si así lo deseas (web3 EVM):
+
+`0x63a77737e969a630ba1b48170eb6539ad5f3a444`
+
+</div>

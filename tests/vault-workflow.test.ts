@@ -38,6 +38,7 @@ function createChromeMock() {
   const alarms = new Map<string, chrome.alarms.AlarmCreateInfo>();
   let activeTabUrl = 'https://github.com/login';
   const injectedMessages: unknown[] = [];
+  const injectedOptions: unknown[] = [];
 
   const makeArea = (store: Map<string, unknown>, sortOnWrite: boolean) => ({
     async get(keys?: string | string[] | Record<string, unknown> | null) {
@@ -98,8 +99,9 @@ function createChromeMock() {
       async query() {
         return [{ id: 101, url: activeTabUrl }];
       },
-      async sendMessage(_tabId: number, payload: unknown) {
+      async sendMessage(_tabId: number, payload: unknown, options?: unknown) {
         injectedMessages.push(payload);
+        injectedOptions.push(options);
       },
     },
   };
@@ -110,6 +112,7 @@ function createChromeMock() {
     sessionStore,
     alarms,
     injectedMessages,
+    injectedOptions,
     setActiveTabUrl(url: string) {
       activeTabUrl = url;
     },
@@ -679,5 +682,260 @@ describe('Flujos End-to-End de Bóveda, Bloqueo/Desbloqueo y Respaldo', () => {
       extensionSender(),
     );
     expect(lockedReveal).toEqual({ ok: false, error: 'Bóveda bloqueada' });
+  });
+
+  it('bloquea escalación de privilegios desde content scripts, orígenes opacos y remitentes no autorizados', async () => {
+    const handleRpc = createRpcHandler({ kdfParams: FAST_KDF });
+    await handleRpc({ type: 'VAULT_INITIALIZE', masterPassword: 'Trust-Boundary-2026!' }, extensionSender());
+
+    const content = webSender('https://github.com/login');
+    const privilegedTypes = [
+      { type: 'VAULT_STATUS' },
+      { type: 'VAULT_LOCK' },
+      { type: 'CREDENTIALS_LIST_MASKED' },
+      { type: 'NOTES_LIST_MASKED' },
+      { type: 'SETTINGS_UPDATE', patch: { autoFillEnabled: true } },
+      { type: 'BACKUP_EXPORT', masterPassword: 'Trust-Boundary-2026!' },
+    ] as const;
+
+    for (const req of privilegedTypes) {
+      const res = await handleRpc(req, content);
+      expect(res.ok).toBe(false);
+    }
+
+    // Remitente con ID distinto es rechazado incluso en endpoints de contenido
+    const foreignSender: chrome.runtime.MessageSender = {
+      id: 'foreign-extension-id',
+      origin: 'https://github.com',
+      frameId: 0,
+      tab: { id: 101, url: 'https://github.com/login' } as chrome.tabs.Tab,
+    };
+    const foreignRes = await handleRpc({ type: 'CONTENT_QUERY_PORTAL' }, foreignSender);
+    expect(foreignRes.ok).toBe(false);
+
+    // Sandboxed extension page (`origin: 'null'`) o tab web con url de extensión es rechazado
+    const sandboxedExtSender: chrome.runtime.MessageSender = {
+      id: EXT_ID,
+      origin: 'null',
+      url: `chrome-extension://${EXT_ID}/popup.html`,
+    };
+    expect((await handleRpc({ type: 'VAULT_STATUS' }, sandboxedExtSender)).ok).toBe(false);
+
+    const webTabExtSender: chrome.runtime.MessageSender = {
+      id: EXT_ID,
+      origin: `chrome-extension://${EXT_ID}`,
+      url: `chrome-extension://${EXT_ID}/options.html`,
+      tab: { id: 5, url: 'https://evil.example/' } as chrome.tabs.Tab,
+    };
+    expect((await handleRpc({ type: 'VAULT_STATUS' }, webTabExtSender)).ok).toBe(false);
+  });
+
+  it('valida estrictamente cargas RPC en tiempo de ejecución y previene prototype pollution / esquemas peligrosos', async () => {
+    const handleRpc = createRpcHandler({ kdfParams: FAST_KDF });
+    await handleRpc({ type: 'VAULT_INITIALIZE', masterPassword: 'Runtime-Validation-2026!' }, extensionSender());
+
+    // Payloads nulos, desconocidos o no-string
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((await handleRpc(null as any, extensionSender())).ok).toBe(false);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((await handleRpc({ type: 'UNKNOWN_OP' } as any, extensionSender())).ok).toBe(false);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((await handleRpc({ type: 'VAULT_ROTATE_MASTER', currentPassword: 'x', newPassword: { length: 12 } } as any, extensionSender())).ok).toBe(false);
+
+    // Prototype pollution y claves no permitidas en SETTINGS_UPDATE
+    const pollutedPayload = JSON.parse('{"type":"SETTINGS_UPDATE","patch":{"__proto__":{"polluted":true}}}');
+    expect((await handleRpc(pollutedPayload, extensionSender())).ok).toBe(false);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((await handleRpc({ type: 'SETTINGS_UPDATE', patch: { excludedOrigins: 'not-an-array' } as any }, extensionSender())).ok).toBe(false);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((await handleRpc({ type: 'SETTINGS_UPDATE', patch: { autoLockMinutes: -5 } }, extensionSender())).ok).toBe(false);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((await handleRpc({ type: 'SETTINGS_UPDATE', patch: { extraKey: 1 } as any }, extensionSender())).ok).toBe(false);
+
+    // Rechaza loginUrl con javascript:
+    const badLoginUrl = await handleRpc(
+      {
+        type: 'CREDENTIAL_SAVE',
+        payload: {
+          portalName: 'XSS',
+          origin: 'https://example.com',
+          loginUrl: 'javascript:alert(1)',
+          username: 'user',
+          password: 'SecretPassword123',
+          autoFillPreferred: true,
+        },
+      },
+      extensionSender(),
+    );
+    expect(badLoginUrl.ok).toBe(false);
+
+    // CONTENT_OFFER_SAVE rechaza contraseñas vacías o tipos inválidos
+    const emptySave = await handleRpc(
+      { type: 'CONTENT_OFFER_SAVE', username: 'u', password: '' },
+      webSender('https://example.com/login'),
+    );
+    expect(emptySave.ok).toBe(false);
+  });
+
+  it('aplica políticas de auto-fill, orígenes excluidos y frameId:0 en POPUP_FILL_ACTIVE_TAB y CONTENT_REQUEST_FILL', async () => {
+    const handleRpc = createRpcHandler({ kdfParams: FAST_KDF });
+    await handleRpc({ type: 'VAULT_INITIALIZE', masterPassword: 'Policy-Check-2026!' }, extensionSender());
+
+    const saved = await handleRpc(
+      {
+        type: 'CREDENTIAL_SAVE',
+        payload: {
+          portalName: 'Portal HTTP',
+          origin: 'http://legacy-portal.example',
+          loginUrl: 'http://legacy-portal.example/login',
+          username: 'alice',
+          password: 'HttpSecretPassword!',
+          autoFillPreferred: true,
+        },
+      },
+      extensionSender(),
+    );
+    if (!saved.ok || !('savedId' in saved)) throw new Error('Expected savedId');
+
+    // En Modo Manual (autoFillEnabled=false) o HTTP estricto, CONTENT_REQUEST_FILL sin id debe fallar
+    const autoDenied = await handleRpc(
+      { type: 'CONTENT_REQUEST_FILL' },
+      webSender('http://legacy-portal.example/login'),
+    );
+    expect(autoDenied.ok).toBe(false);
+
+    // Selección manual explícita con id desde el badge sí se permite
+    const manualAllowed = await handleRpc(
+      { type: 'CONTENT_REQUEST_FILL', id: saved.savedId },
+      webSender('http://legacy-portal.example/login'),
+    );
+    expect(manualAllowed.ok).toBe(true);
+
+    // POPUP_FILL_ACTIVE_TAB sobre chrome:// retorna error limpio y no excepción
+    env.setActiveTabUrl('chrome://extensions');
+    const chromeTabRes = await handleRpc(
+      { type: 'POPUP_FILL_ACTIVE_TAB', id: saved.savedId },
+      extensionSender(),
+    );
+    expect(chromeTabRes).toEqual({ ok: false, error: 'No hay pestaña activa válida' });
+
+    // POPUP_FILL_ACTIVE_TAB pasa { frameId: 0 } y respeta excludedOrigins
+    env.setActiveTabUrl('http://legacy-portal.example/login');
+    const fillOk = await handleRpc(
+      { type: 'POPUP_FILL_ACTIVE_TAB', id: saved.savedId },
+      extensionSender(),
+    );
+    expect(fillOk.ok).toBe(true);
+    expect(env.injectedOptions[0]).toEqual({ frameId: 0 });
+
+    await handleRpc(
+      { type: 'SETTINGS_UPDATE', patch: { excludedOrigins: ['http://legacy-portal.example'] } },
+      extensionSender(),
+    );
+    const fillExcluded = await handleRpc(
+      { type: 'POPUP_FILL_ACTIVE_TAB', id: saved.savedId },
+      extensionSender(),
+    );
+    expect(fillExcluded).toEqual({ ok: false, error: 'Origen excluido por el usuario' });
+  });
+
+  it('serializa operaciones concurrentes RMW, bloqueo y lockout sin pérdida de entradas ni reactivación de sesión', async () => {
+    const handleRpc = createRpcHandler({ kdfParams: FAST_KDF });
+    const master = 'Concurrency-Test-2026!';
+    await handleRpc({ type: 'VAULT_INITIALIZE', masterPassword: master }, extensionSender());
+
+    // 3 guardados paralelos no deben sobreescribirse entre sí
+    const saves = await Promise.all([
+      handleRpc(
+        {
+          type: 'CREDENTIAL_SAVE',
+          payload: {
+            portalName: 'Portal 1',
+            origin: 'https://one.example',
+            loginUrl: 'https://one.example',
+            username: 'u1',
+            password: 'Password-1!',
+            autoFillPreferred: true,
+          },
+        },
+        extensionSender(),
+      ),
+      handleRpc(
+        {
+          type: 'CREDENTIAL_SAVE',
+          payload: {
+            portalName: 'Portal 2',
+            origin: 'https://two.example',
+            loginUrl: 'https://two.example',
+            username: 'u2',
+            password: 'Password-2!',
+            autoFillPreferred: true,
+          },
+        },
+        extensionSender(),
+      ),
+      handleRpc(
+        {
+          type: 'CREDENTIAL_SAVE',
+          payload: {
+            portalName: 'Portal 3',
+            origin: 'https://three.example',
+            loginUrl: 'https://three.example',
+            username: 'u3',
+            password: 'Password-3!',
+            autoFillPreferred: true,
+          },
+        },
+        extensionSender(),
+      ),
+    ]);
+    expect(saves.every((r) => r.ok)).toBe(true);
+
+    const listRes = await handleRpc({ type: 'CREDENTIALS_LIST_MASKED' }, extensionSender());
+    if (!listRes.ok || !('credentials' in listRes)) throw new Error('Expected credentials');
+    expect(listRes.credentials).toHaveLength(3);
+
+    const statusBeforeLock = await handleRpc({ type: 'VAULT_STATUS' }, extensionSender());
+    if (!statusBeforeLock.ok || !('status' in statusBeforeLock)) throw new Error('Expected status');
+    expect(statusBeforeLock.status.cryptoAudit?.monotonicCounter).toBe(4);
+
+    // VAULT_UNLOCK concurrente seguido de VAULT_LOCK debe quedar bloqueado al finalizar ambos
+    await handleRpc({ type: 'VAULT_LOCK' }, extensionSender());
+    await Promise.all([
+      handleRpc({ type: 'VAULT_UNLOCK', masterPassword: master }, extensionSender()),
+      handleRpc({ type: 'VAULT_LOCK' }, extensionSender()),
+    ]);
+    const finalStatus = await handleRpc({ type: 'VAULT_STATUS' }, extensionSender());
+    if (!finalStatus.ok || !('status' in finalStatus)) throw new Error('Expected status');
+    expect(finalStatus.status.unlocked).toBe(false);
+
+    // 3 intentos fallidos paralelos deben contabilizar 3 fallos y activar lockout
+    const failed = await Promise.all([
+      handleRpc({ type: 'VAULT_UNLOCK', masterPassword: 'bad-1' }, extensionSender()),
+      handleRpc({ type: 'VAULT_UNLOCK', masterPassword: 'bad-2' }, extensionSender()),
+      handleRpc({ type: 'VAULT_UNLOCK', masterPassword: 'bad-3' }, extensionSender()),
+    ]);
+    expect(failed.every((r) => !r.ok)).toBe(true);
+    const lockoutRes = await handleRpc({ type: 'VAULT_UNLOCK', masterPassword: master }, extensionSender());
+    expect(lockoutRes.ok).toBe(false);
+    if (!lockoutRes.ok) {
+      expect(lockoutRes.lockedUntil).toBeTypeOf('number');
+    }
+  });
+
+  it('bloquea la sesión automáticamente si el reloj avanza más allá de autoLockMinutes (suspensión/reposo)', async () => {
+    let now = 1_700_000_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+
+    const handleRpc = createRpcHandler({ kdfParams: FAST_KDF });
+    await handleRpc({ type: 'VAULT_INITIALIZE', masterPassword: 'Sleep-AutoLock-2026!' }, extensionSender());
+
+    // Avanzar 6 minutos (default autoLockMinutes = 5)
+    now += 6 * 60_000;
+    const statusRes = await handleRpc({ type: 'VAULT_STATUS' }, extensionSender());
+    expect(statusRes.ok).toBe(true);
+    if (statusRes.ok && 'status' in statusRes) {
+      expect(statusRes.status.unlocked).toBe(false);
+    }
   });
 });

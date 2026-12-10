@@ -4,6 +4,7 @@ dist/
 coverage/
 .vite/
 publicacion.md
+presentacion.md
 
 # Empaquetado y llaves privadas de extensión Chrome
 *.pem

@@ -44,16 +44,37 @@ export function VaultListView({
   const [editingDraft, setEditingDraft] = useState<CredentialDraft | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const revealTimers = useRef<Record<string, number>>({});
+  const copiedTimerRef = useRef<number | null>(null);
+  const revealBusyRef = useRef<Set<string>>(new Set());
+  const actionBusyRef = useRef(false);
+
+  const clearRevealedEntry = useCallback((id?: string) => {
+    if (!id) return;
+    if (revealTimers.current[id]) {
+      window.clearTimeout(revealTimers.current[id]);
+      delete revealTimers.current[id];
+    }
+    setRevealedMap((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }, []);
 
   const buildNewDraft = useCallback(
     (initialPassword = ''): CredentialDraft => {
       let defaultPortal = '';
       let defaultOrigin = '';
-      if (activeTabUrl && activeTabUrl.startsWith('http')) {
+      let defaultLoginUrl = '';
+      if (activeTabUrl) {
         try {
           const u = new URL(activeTabUrl);
-          defaultPortal = u.hostname.replace(/^www\./, '');
-          defaultOrigin = u.origin;
+          if (u.protocol === 'https:' || u.protocol === 'http:') {
+            defaultPortal = u.hostname.replace(/^www\./, '');
+            defaultOrigin = u.origin;
+            defaultLoginUrl = u.toString();
+          }
         } catch {
           defaultPortal = '';
         }
@@ -61,7 +82,7 @@ export function VaultListView({
       return {
         portalName: defaultPortal,
         origin: defaultOrigin,
-        loginUrl: activeTabUrl?.startsWith('http') ? activeTabUrl : '',
+        loginUrl: defaultLoginUrl,
         username: '',
         password: initialPassword,
         autoFillPreferred: true,
@@ -78,8 +99,13 @@ export function VaultListView({
   }, [externalDraftPassword, buildNewDraft, onConsumeExternalDraft]);
 
   useEffect(() => {
+    const timers = revealTimers.current;
     return () => {
-      Object.values(revealTimers.current).forEach((timer) => window.clearTimeout(timer));
+      Object.values(timers).forEach((timer) => window.clearTimeout(timer));
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -96,17 +122,11 @@ export function VaultListView({
 
   async function toggleReveal(id: string) {
     if (revealedMap[id]) {
-      if (revealTimers.current[id]) {
-        window.clearTimeout(revealTimers.current[id]);
-        delete revealTimers.current[id];
-      }
-      setRevealedMap((prev) => {
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
+      clearRevealedEntry(id);
       return;
     }
+    if (revealBusyRef.current.has(id)) return;
+    revealBusyRef.current.add(id);
 
     try {
       const res = await callRpc<{
@@ -119,8 +139,12 @@ export function VaultListView({
 
       setRevealedMap((prev) => ({ ...prev, [id]: res.revealed.password }));
 
+      if (revealTimers.current[id]) {
+        window.clearTimeout(revealTimers.current[id]);
+      }
       const timeoutMs = Math.max(5, settings.revealTimeoutSeconds) * 1000;
       revealTimers.current[id] = window.setTimeout(() => {
+        delete revealTimers.current[id];
         setRevealedMap((prev) => {
           const next = { ...prev };
           delete next[id];
@@ -129,10 +153,14 @@ export function VaultListView({
       }, timeoutMs);
     } catch (err) {
       onToast(formatError(err, 'vault.errDecryptFallback'));
+    } finally {
+      revealBusyRef.current.delete(id);
     }
   }
 
   async function copyPassword(id: string) {
+    if (actionBusyRef.current) return;
+    actionBusyRef.current = true;
     try {
       let secret = revealedMap[id];
       if (!secret) {
@@ -148,15 +176,23 @@ export function VaultListView({
       const toastMsg = await copySecretWithAutoClear(secret, settings.clipboardClearSeconds, lang);
       setCopiedId(id);
       onToast(toastMsg);
-      window.setTimeout(() => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+      copiedTimerRef.current = window.setTimeout(() => {
+        copiedTimerRef.current = null;
         setCopiedId((curr) => (curr === id ? null : curr));
       }, 2000);
     } catch (err) {
       onToast(formatError(err, 'vault.errCopyFallback'));
+    } finally {
+      actionBusyRef.current = false;
     }
   }
 
   async function openEdit(item: CredentialSummary) {
+    if (actionBusyRef.current) return;
+    actionBusyRef.current = true;
     try {
       const res = await callRpc<{
         ok: true;
@@ -177,26 +213,37 @@ export function VaultListView({
       });
     } catch (err) {
       onToast(formatError(err, 'vault.errOpenFallback'));
+    } finally {
+      actionBusyRef.current = false;
     }
   }
 
   async function handleDelete(id: string) {
+    if (actionBusyRef.current) return;
+    actionBusyRef.current = true;
     try {
       await callRpc({ type: 'CREDENTIAL_DELETE', id });
+      clearRevealedEntry(id);
       setConfirmDeleteId(null);
       await onRefresh();
       onToast(t('vault.toastDeleted'));
     } catch (err) {
       onToast(formatError(err, 'vault.errDeleteFallback'));
+    } finally {
+      actionBusyRef.current = false;
     }
   }
 
   async function handleFillTab(id: string) {
+    if (actionBusyRef.current) return;
+    actionBusyRef.current = true;
     try {
       await callRpc({ type: 'POPUP_FILL_ACTIVE_TAB', id });
       onToast(t('vault.toastInjected'));
     } catch (err) {
       onToast(formatError(err, 'vault.errNoActiveForm'));
+    } finally {
+      actionBusyRef.current = false;
     }
   }
 
@@ -362,7 +409,9 @@ export function VaultListView({
           clipboardClearSeconds={settings.clipboardClearSeconds}
           onClose={() => setEditingDraft(null)}
           onSaved={async () => {
+            const editedId = editingDraft.id;
             setEditingDraft(null);
+            clearRevealedEntry(editedId);
             await onRefresh();
             onToast(t('vault.toastSaved'));
           }}

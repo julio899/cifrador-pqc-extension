@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { ChevronDown, ChevronUp, Eye, EyeOff, ShieldCheck, Upload } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ChevronDown, ChevronUp, Eye, EyeOff, ShieldAlert, ShieldCheck, Upload } from 'lucide-react';
 import type { VaultStatusResponse } from '../../shared/types.js';
 import { useI18n } from '../i18n-context.js';
 import { RpcError, callRpc } from '../rpc-client.js';
@@ -22,6 +22,7 @@ export function UnlockView({ status, initialShowRestore = false, onUnlocked }: P
   const [lockedUntil, setLockedUntil] = useState<number | undefined>(status.lockedUntil);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [showRestore, setShowRestore] = useState(initialShowRestore);
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     setLockedUntil(status.lockedUntil);
@@ -46,7 +47,8 @@ export function UnlockView({ status, initialShowRestore = false, onUnlocked }: P
 
   async function handleUnlock(e: FormEvent) {
     e.preventDefault();
-    if (!masterPassword || secondsLeft > 0) return;
+    if (loading || submittingRef.current || !masterPassword || secondsLeft > 0) return;
+    submittingRef.current = true;
     setLoading(true);
     setError(null);
     try {
@@ -63,6 +65,7 @@ export function UnlockView({ status, initialShowRestore = false, onUnlocked }: P
       }
       setError(formatError(err, 'unlock.errUnlockFallback'));
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   }
@@ -160,7 +163,16 @@ export function UnlockView({ status, initialShowRestore = false, onUnlocked }: P
       </div>
 
       <div className="pt-3 text-[11px] text-center text-[var(--text-secondary)]">
-        {t('unlock.footerKdf')}
+        <div>{t('unlock.footerKdf')}</div>
+        <div className="mt-1">{t('unlock.footerLocal')}</div>
+        <div className="mt-1.5 flex items-center justify-center gap-1.5">
+          <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+          <span>{t('unlock.footerReassurance')}</span>
+        </div>
+        <div className="mt-1.5 flex items-center justify-center gap-1.5">
+          <ShieldAlert className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+          <span>{t('unlock.footerOwnership')}</span>
+        </div>
       </div>
     </div>
   );

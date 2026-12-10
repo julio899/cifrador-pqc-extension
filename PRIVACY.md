@@ -9,7 +9,7 @@
 ## Español
 
 ### 1. Arquitectura 100% Local y Zero-Knowledge
-Aegis PQC es una extensión para navegador diseñada bajo un modelo estricto **Zero-Knowledge** y **100% local**. La extensión **no opera servidores remotos**, **no requiere cuentas en la nube**, **no utiliza telemetría ni analíticas** y bloquea toda comunicación saliente desde las páginas de la extensión mediante su Política de Seguridad de Contenidos (`Content-Security-Policy: script-src 'self'; object-src 'self'; connect-src 'none';`).
+Aegis PQC es una extensión para navegador diseñada bajo un modelo estricto **Zero-Knowledge** y **100% local**. La extensión **no opera servidores remotos**, **no requiere cuentas en la nube**, **no utiliza telemetría ni analíticas** y bloquea toda comunicación saliente desde las páginas de la extensión mediante su Política de Seguridad de Contenidos (`Content-Security-Policy: script-src 'self'; object-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none';`).
 
 ### 2. Datos tratados en tu dispositivo
 Para cumplir su propósito único como gestor de contraseñas y bóveda cifrada, Aegis PQC procesa exclusivamente en el dispositivo del usuario:
@@ -22,7 +22,7 @@ Para cumplir su propósito único como gestor de contraseñas y bóveda cifrada,
 - `alarms` e `idle`: ejecutan el bloqueo automático por inactividad o bloqueo del sistema operativo y la limpieza automática del portapapeles.
 - `activeTab`: lee el origen de la pestaña activa únicamente cuando el usuario abre el popup de la extensión.
 - `clipboardWrite`: copia secretos a solicitud del usuario y limpia el portapapeles automáticamente tras el tiempo configurado.
-- `<all_urls>` (`content_scripts`): detecta formularios de acceso en páginas web visitadas para mostrar el selector aislado en Shadow DOM y rellenar credenciales en local. No recopila historial ni contenido de navegación.
+- `https://*/*` y `http://*/*` (`content_scripts`): detecta formularios de acceso en páginas web visitadas para mostrar el selector aislado en Shadow DOM y rellenar credenciales en local. No recopila historial ni contenido de navegación.
 
 ### 4. Transferencia, venta y retención de datos
 - **Cero transmisión o venta**: Aegis PQC no transmite, comparte, vende ni alquila datos del usuario a terceros, anunciantes ni corredores de datos.
@@ -36,7 +36,7 @@ The use of information received from Google APIs and Chrome Extension APIs will 
 ## English
 
 ### 1. 100% Local Zero-Knowledge Architecture
-Aegis PQC is a browser extension built on a strict **Zero-Knowledge** and **100% local** architecture. The extension **does not operate remote servers**, **does not require cloud accounts**, **collects zero telemetry or analytics**, and prevents outbound network requests from extension pages via its Content Security Policy (`script-src 'self'; object-src 'self'; connect-src 'none';`).
+Aegis PQC is a browser extension built on a strict **Zero-Knowledge** and **100% local** architecture. The extension **does not operate remote servers**, **does not require cloud accounts**, **collects zero telemetry or analytics**, and prevents outbound network requests from extension pages via its Content Security Policy (`script-src 'self'; object-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none';`).
 
 ### 2. Data Handled Locally on Your Device
 To fulfill its single purpose as a password and encrypted notes vault, Aegis PQC handles the following data strictly on the user's device:
@@ -49,7 +49,7 @@ To fulfill its single purpose as a password and encrypted notes vault, Aegis PQC
 - `alarms` & `idle`: trigger configurable auto-lock, OS-lock vault wiping, and automatic clipboard clearing.
 - `activeTab`: reads the active tab origin solely upon explicit user interaction with the extension popup.
 - `clipboardWrite`: copies user-selected secrets and clears the clipboard automatically after the configured timeout.
-- `<all_urls>` (`content_scripts`): detects login inputs on visited pages to render an isolated closed Shadow DOM selector and autofill credentials locally. No browsing history or page content is collected or transmitted.
+- `https://*/*` and `http://*/*` (`content_scripts`): detects login inputs on visited pages to render an isolated closed Shadow DOM selector and autofill credentials locally. No browsing history or page content is collected or transmitted.
 
 ### 4. Data Sharing, Sale, and Deletion
 - **Zero sharing or sale**: Aegis PQC never transmits, sells, transfers, or discloses user data to third parties, advertisers, or data brokers.

@@ -44,7 +44,7 @@ interface CredentialSecretPayload {
 
 export interface BackupFileEnvelope {
   format: 'AEGIS-PQC-CNSA2-BACKUP';
-  version: 1;
+  version: 1 | 2;
   exportedAt: number;
   saltBase64: string;
   kdf: VaultHeader['kdf'];
@@ -54,12 +54,33 @@ export interface BackupFileEnvelope {
   signatureMlDsa87: string;
 }
 
+const KDF_ALGORITHM_ID = 'Argon2id+PBKDF2-SHA512+HKDF-SHA512';
+const MAX_SAFE_TIMESTAMP_MS = 8.64e15;
+
 function buildMasterWrapAad(saltBase64: string, fingerprintSha384: string): string {
   return `AEGIS-PQC|WRAP|v${CNSA2_CONSTANTS.SCHEMA_VERSION}|${saltBase64}|${fingerprintSha384}`;
 }
 
 function buildEntryAad(origin: string, entryId: string): string {
   return `AEGIS-PQC|ENTRY|v${CNSA2_CONSTANTS.SCHEMA_VERSION}|${origin}|${entryId}`;
+}
+
+function buildBackupAadV1(saltBase64: string, exportedAt: number): string {
+  return `AEGIS-PQC|BACKUP|v1|${saltBase64}|${exportedAt}`;
+}
+
+function buildBackupAadV2(
+  saltBase64: string,
+  exportedAt: number,
+  kdf: VaultHeader['kdf'],
+  mlDsaPk: string,
+): string {
+  return `AEGIS-PQC|BACKUP|v2|${canonicalJsonStringify({
+    saltBase64,
+    exportedAt,
+    kdf,
+    mlDsaPk,
+  })}`;
 }
 
 function serializeVaultForSignature(
@@ -134,6 +155,13 @@ function validateKdfParams(kdf: VaultHeader['kdf'] | undefined): void {
   if (!kdf || typeof kdf !== 'object' || !kdf.argon2 || typeof kdf.argon2 !== 'object') {
     throw new Error('Parámetros KDF inválidos en la bóveda');
   }
+  if (
+    kdf.algorithm !== KDF_ALGORITHM_ID ||
+    typeof kdf.saltBase64 !== 'string' ||
+    !kdf.saltBase64
+  ) {
+    throw new Error('Parámetros KDF inválidos en la bóveda');
+  }
   const { m, t, p } = kdf.argon2;
   const { pbkdf2Iterations } = kdf;
   if (
@@ -152,6 +180,26 @@ function validateKdfParams(kdf: VaultHeader['kdf'] | undefined): void {
   ) {
     throw new Error('Parámetros KDF fuera de rango seguro');
   }
+}
+
+function isValidVaultHeaderStructure(header: VaultHeader | undefined): header is VaultHeader {
+  return Boolean(
+    header &&
+      typeof header === 'object' &&
+      !Array.isArray(header) &&
+      header.version === CNSA2_CONSTANTS.SCHEMA_VERSION &&
+      header.suite === CNSA2_CONSTANTS.SUITE_ID &&
+      typeof header.monotonicCounter === 'number' &&
+      Number.isSafeInteger(header.monotonicCounter) &&
+      header.monotonicCounter >= 1 &&
+      header.pqcPublicKeys &&
+      typeof header.pqcPublicKeys.mlKem1024Ek === 'string' &&
+      typeof header.pqcPublicKeys.mlDsa87Pk === 'string' &&
+      typeof header.pqcPublicKeys.fingerprintSha384 === 'string' &&
+      header.wrappedPrivateKeys &&
+      typeof header.wrappedPrivateKeys.iv === 'string' &&
+      typeof header.wrappedPrivateKeys.ciphertext === 'string',
+  );
 }
 
 function signStoredVault(
@@ -175,13 +223,32 @@ function signStoredVault(
  */
 export function isVaultCanonicalSignatureValid(vault: StoredVault): boolean {
   try {
+    if (
+      !vault ||
+      typeof vault !== 'object' ||
+      !isValidVaultHeaderStructure(vault.header) ||
+      !Array.isArray(vault.entries) ||
+      (vault.notes !== undefined && !Array.isArray(vault.notes)) ||
+      typeof vault.signatureMlDsa87 !== 'string'
+    ) {
+      return false;
+    }
     const mlDsaPk = base64ToBytes(vault.header.pqcPublicKeys.mlDsa87Pk);
     const mlKemEk = base64ToBytes(vault.header.pqcPublicKeys.mlKem1024Ek);
+    if (
+      mlDsaPk.length !== CNSA2_CONSTANTS.ML_DSA_87_PUBLIC_KEY_BYTES ||
+      mlKemEk.length !== CNSA2_CONSTANTS.ML_KEM_1024_PUBLIC_KEY_BYTES
+    ) {
+      return false;
+    }
     const expectedFp = computePublicKeyFingerprint(mlKemEk, mlDsaPk);
     if (expectedFp !== vault.header.pqcPublicKeys.fingerprintSha384) {
       return false;
     }
     const sig = base64ToBytes(vault.signatureMlDsa87);
+    if (sig.length !== CNSA2_CONSTANTS.ML_DSA_87_SIGNATURE_BYTES) {
+      return false;
+    }
     const canonicalBytes = serializeVaultForSignature(vault.header, vault.entries, vault.notes);
     return verifyVaultDigest(mlDsaPk, canonicalBytes, sig);
   } catch {
@@ -196,6 +263,12 @@ export function resignVaultCanonical(
   vault: StoredVault,
   sessionKeys: UnlockedSessionKeys,
 ): StoredVault {
+  if (
+    sessionKeys.mlDsaPk !== vault.header.pqcPublicKeys.mlDsa87Pk ||
+    sessionKeys.fingerprintSha384 !== vault.header.pqcPublicKeys.fingerprintSha384
+  ) {
+    throw new Error('Las llaves de sesión no coinciden con la bóveda');
+  }
   const mlDsaSk = base64ToBytes(sessionKeys.mlDsaSk);
   try {
     return signStoredVault(vault.header, vault.entries, mlDsaSk, vault.notes);
@@ -209,13 +282,32 @@ export function resignVaultCanonical(
  */
 export function verifyVaultIntegrity(vault: StoredVault): boolean {
   try {
+    if (
+      !vault ||
+      typeof vault !== 'object' ||
+      !isValidVaultHeaderStructure(vault.header) ||
+      !Array.isArray(vault.entries) ||
+      (vault.notes !== undefined && !Array.isArray(vault.notes)) ||
+      typeof vault.signatureMlDsa87 !== 'string'
+    ) {
+      return false;
+    }
     const mlDsaPk = base64ToBytes(vault.header.pqcPublicKeys.mlDsa87Pk);
     const mlKemEk = base64ToBytes(vault.header.pqcPublicKeys.mlKem1024Ek);
+    if (
+      mlDsaPk.length !== CNSA2_CONSTANTS.ML_DSA_87_PUBLIC_KEY_BYTES ||
+      mlKemEk.length !== CNSA2_CONSTANTS.ML_KEM_1024_PUBLIC_KEY_BYTES
+    ) {
+      return false;
+    }
     const expectedFp = computePublicKeyFingerprint(mlKemEk, mlDsaPk);
     if (expectedFp !== vault.header.pqcPublicKeys.fingerprintSha384) {
       return false;
     }
     const sig = base64ToBytes(vault.signatureMlDsa87);
+    if (sig.length !== CNSA2_CONSTANTS.ML_DSA_87_SIGNATURE_BYTES) {
+      return false;
+    }
     if (
       verifyVaultDigest(
         mlDsaPk,
@@ -326,6 +418,8 @@ export async function unlockVault(
 
   const salt = base64ToBytes(vault.header.kdf.saltBase64);
   let wrappingKey: Uint8Array | undefined;
+  let kemDkBytes: Uint8Array | undefined;
+  let dsaSkBytes: Uint8Array | undefined;
   try {
     wrappingKey = await deriveMasterWrappingKey(masterPassword, salt, {
       m: vault.header.kdf.argon2.m,
@@ -349,6 +443,23 @@ export async function unlockVault(
       throw new Error('Clave maestra incorrecta');
     }
 
+    if (
+      !bundle ||
+      typeof bundle !== 'object' ||
+      typeof bundle.mlKemDk !== 'string' ||
+      typeof bundle.mlDsaSk !== 'string'
+    ) {
+      throw new Error('Integridad comprometida: el paquete de llaves privadas es inválido');
+    }
+    kemDkBytes = base64ToBytes(bundle.mlKemDk);
+    dsaSkBytes = base64ToBytes(bundle.mlDsaSk);
+    if (
+      kemDkBytes.length !== CNSA2_CONSTANTS.ML_KEM_1024_SECRET_KEY_BYTES ||
+      dsaSkBytes.length !== CNSA2_CONSTANTS.ML_DSA_87_SECRET_KEY_BYTES
+    ) {
+      throw new Error('Integridad comprometida: longitud de llaves privadas PQC inválida');
+    }
+
     return {
       mlKemEk: vault.header.pqcPublicKeys.mlKem1024Ek,
       mlKemDk: bundle.mlKemDk,
@@ -359,7 +470,7 @@ export async function unlockVault(
       unlockedAt: Date.now(),
     };
   } finally {
-    zeroize(wrappingKey);
+    zeroize(wrappingKey, kemDkBytes, dsaSkBytes);
   }
 }
 
@@ -373,12 +484,17 @@ export async function sealCredentialEntry(
     updatedAt?: number;
   },
 ): Promise<EncryptedVaultEntry> {
+  if (!input.id || input.id.includes('|')) {
+    throw new Error('Identificador de credencial inválido');
+  }
   const canonicalOrigin = canonicalizeOrigin(input.origin || input.loginUrl);
   const mlKemEk = base64ToBytes(sessionKeys.mlKemEk);
   const entrySalt = randomBytes(CNSA2_CONSTANTS.SALT_BYTES);
-  const { kemCiphertext, entryKey } = kemEncapsulateEntryKey(mlKemEk, entrySalt);
+  let entryKey: Uint8Array | undefined;
 
   try {
+    const kem = kemEncapsulateEntryKey(mlKemEk, entrySalt);
+    entryKey = kem.entryKey;
     const aad = buildEntryAad(canonicalOrigin, input.id);
     const encryptedPayload = await encryptJsonWithAes256Gcm<CredentialSecretPayload>(
       entryKey,
@@ -400,7 +516,7 @@ export async function sealCredentialEntry(
       autoFillPreferred: input.autoFillPreferred,
       createdAt: input.createdAt ?? now,
       updatedAt: input.updatedAt ?? now,
-      kemCiphertext: bytesToBase64(kemCiphertext),
+      kemCiphertext: bytesToBase64(kem.kemCiphertext),
       entrySalt: bytesToBase64(entrySalt),
       encryptedPayload,
     };
@@ -416,12 +532,12 @@ export async function unsealCredentialEntry(
   sessionKeys: UnlockedSessionKeys,
   entry: EncryptedVaultEntry,
 ): Promise<CredentialPlaintext> {
-  const mlKemDk = base64ToBytes(sessionKeys.mlKemDk);
-  const kemCiphertext = base64ToBytes(entry.kemCiphertext);
-  const entrySalt = base64ToBytes(entry.entrySalt);
-
+  let mlKemDk: Uint8Array | undefined;
   let entryKey: Uint8Array | undefined;
   try {
+    mlKemDk = base64ToBytes(sessionKeys.mlKemDk);
+    const kemCiphertext = base64ToBytes(entry.kemCiphertext);
+    const entrySalt = base64ToBytes(entry.entrySalt);
     entryKey = kemDecapsulateEntryKey(kemCiphertext, mlKemDk, entrySalt);
     const aad = buildEntryAad(entry.origin, entry.id);
     const secret = await decryptJsonWithAes256Gcm<CredentialSecretPayload>(
@@ -429,6 +545,9 @@ export async function unsealCredentialEntry(
       entry.encryptedPayload,
       aad,
     );
+    if (secret.username !== entry.username) {
+      throw new Error('Integridad de credencial comprometida: el usuario no coincide');
+    }
 
     return {
       id: entry.id,
@@ -456,6 +575,12 @@ export function commitVaultEntries(
   sessionKeys: UnlockedSessionKeys,
   nextEntries: EncryptedVaultEntry[],
 ): StoredVault {
+  if (
+    sessionKeys.mlDsaPk !== vault.header.pqcPublicKeys.mlDsa87Pk ||
+    sessionKeys.fingerprintSha384 !== vault.header.pqcPublicKeys.fingerprintSha384
+  ) {
+    throw new Error('Las llaves de sesión no coinciden con la bóveda');
+  }
   const mlDsaSk = base64ToBytes(sessionKeys.mlDsaSk);
   try {
     const nextHeader: VaultHeader = {
@@ -478,6 +603,12 @@ export function commitVaultNotes(
   sessionKeys: UnlockedSessionKeys,
   nextNotes: EncryptedNoteEntry[],
 ): StoredVault {
+  if (
+    sessionKeys.mlDsaPk !== vault.header.pqcPublicKeys.mlDsa87Pk ||
+    sessionKeys.fingerprintSha384 !== vault.header.pqcPublicKeys.fingerprintSha384
+  ) {
+    throw new Error('Las llaves de sesión no coinciden con la bóveda');
+  }
   const mlDsaSk = base64ToBytes(sessionKeys.mlDsaSk);
   try {
     const nextHeader: VaultHeader = {
@@ -504,14 +635,37 @@ export async function rotateMasterPassword(
   if (!verifyVaultIntegrity(vault)) {
     throw new Error('No se puede rotar la clave sobre una bóveda con firma inválida');
   }
+  if (
+    sessionKeys.mlDsaPk !== vault.header.pqcPublicKeys.mlDsa87Pk ||
+    sessionKeys.fingerprintSha384 !== vault.header.pqcPublicKeys.fingerprintSha384
+  ) {
+    throw new Error('Las llaves de sesión no coinciden con la bóveda');
+  }
 
   const newSalt = generateMasterSalt();
   const newSaltBase64 = bytesToBase64(newSalt);
+  const nextKdf: VaultHeader['kdf'] = {
+    algorithm: KDF_ALGORITHM_ID,
+    saltBase64: newSaltBase64,
+    argon2: {
+      m: kdfParams.m ?? vault.header.kdf.argon2.m,
+      t: kdfParams.t ?? vault.header.kdf.argon2.t,
+      p: kdfParams.p ?? vault.header.kdf.argon2.p,
+    },
+    pbkdf2Iterations: kdfParams.pbkdf2Iterations ?? vault.header.kdf.pbkdf2Iterations,
+  };
+  validateKdfParams(nextKdf);
+
   const mlDsaSk = base64ToBytes(sessionKeys.mlDsaSk);
   let newWrappingKey: Uint8Array | undefined;
 
   try {
-    newWrappingKey = await deriveMasterWrappingKey(newMasterPassword, newSalt, kdfParams);
+    newWrappingKey = await deriveMasterWrappingKey(newMasterPassword, newSalt, {
+      m: nextKdf.argon2.m,
+      t: nextKdf.argon2.t,
+      p: nextKdf.argon2.p,
+      pbkdf2Iterations: nextKdf.pbkdf2Iterations,
+    });
     const aad = buildMasterWrapAad(newSaltBase64, sessionKeys.fingerprintSha384);
     const wrappedPrivateKeys = await encryptJsonWithAes256Gcm<WrappedPrivateKeyBundle>(
       newWrappingKey,
@@ -521,16 +675,7 @@ export async function rotateMasterPassword(
 
     const nextHeader: VaultHeader = {
       ...vault.header,
-      kdf: {
-        algorithm: 'Argon2id+PBKDF2-SHA512+HKDF-SHA512',
-        saltBase64: newSaltBase64,
-        argon2: {
-          m: kdfParams.m ?? vault.header.kdf.argon2.m,
-          t: kdfParams.t ?? vault.header.kdf.argon2.t,
-          p: kdfParams.p ?? vault.header.kdf.argon2.p,
-        },
-        pbkdf2Iterations: kdfParams.pbkdf2Iterations ?? vault.header.kdf.pbkdf2Iterations,
-      },
+      kdf: nextKdf,
       wrappedPrivateKeys,
       monotonicCounter: vault.header.monotonicCounter + 1,
       updatedAt: Date.now(),
@@ -598,15 +743,22 @@ export async function exportEncryptedBackup(
       CNSA2_CONSTANTS.AES_KEY_BYTES,
     );
     const exportedAt = Date.now();
-    const aad = `AEGIS-PQC|BACKUP|v1|${vault.header.kdf.saltBase64}|${exportedAt}`;
+    const aad = buildBackupAadV2(
+      vault.header.kdf.saltBase64,
+      exportedAt,
+      vault.header.kdf,
+      sessionKeys.mlDsaPk,
+    );
     const encryptedVault = await encryptJsonWithAes256Gcm(backupKey, vault, aad);
 
     const sigInput = utf8ToBytes(
       canonicalJsonStringify({
         format: 'AEGIS-PQC-CNSA2-BACKUP',
-        version: 1,
+        version: 2,
         exportedAt,
         saltBase64: vault.header.kdf.saltBase64,
+        kdf: vault.header.kdf,
+        mlDsaPk: sessionKeys.mlDsaPk,
         encryptedVault,
       }),
     );
@@ -614,7 +766,7 @@ export async function exportEncryptedBackup(
 
     return {
       format: 'AEGIS-PQC-CNSA2-BACKUP',
-      version: 1,
+      version: 2,
       exportedAt,
       saltBase64: vault.header.kdf.saltBase64,
       kdf: vault.header.kdf,
@@ -637,10 +789,13 @@ export async function importEncryptedBackup(
   if (
     !backup ||
     typeof backup !== 'object' ||
+    Array.isArray(backup) ||
     backup.format !== 'AEGIS-PQC-CNSA2-BACKUP' ||
-    backup.version !== 1 ||
+    (backup.version !== 1 && backup.version !== 2) ||
     typeof backup.exportedAt !== 'number' ||
     !Number.isFinite(backup.exportedAt) ||
+    backup.exportedAt < 0 ||
+    Math.abs(backup.exportedAt) > MAX_SAFE_TIMESTAMP_MS ||
     typeof backup.saltBase64 !== 'string' ||
     !backup.saltBase64 ||
     typeof backup.mlDsaPk !== 'string' ||
@@ -654,6 +809,9 @@ export async function importEncryptedBackup(
     throw new Error('Formato de respaldo poscuántico no reconocido');
   }
   validateKdfParams(backup.kdf);
+  if (backup.kdf.saltBase64 !== backup.saltBase64) {
+    throw new Error('Parámetros KDF inválidos en la bóveda');
+  }
 
   let mlDsaPk: Uint8Array;
   let sig: Uint8Array;
@@ -666,29 +824,51 @@ export async function importEncryptedBackup(
     throw new Error('Archivo de respaldo .pqc-vault dañado o con codificación inválida');
   }
 
-  const signedObject = {
-    format: backup.format,
-    version: backup.version,
-    exportedAt: backup.exportedAt,
-    saltBase64: backup.saltBase64,
-    encryptedVault: backup.encryptedVault,
-  };
-  const canonicalSigInput = utf8ToBytes(canonicalJsonStringify(signedObject));
-  const legacySigInput = utf8ToBytes(
-    JSON.stringify({
-      ...signedObject,
-      encryptedVault: {
-        iv: backup.encryptedVault.iv,
-        ciphertext: backup.encryptedVault.ciphertext,
-      },
-    }),
-  );
+  if (
+    mlDsaPk.length !== CNSA2_CONSTANTS.ML_DSA_87_PUBLIC_KEY_BYTES ||
+    sig.length !== CNSA2_CONSTANTS.ML_DSA_87_SIGNATURE_BYTES ||
+    salt.length !== CNSA2_CONSTANTS.SALT_BYTES
+  ) {
+    throw new Error('Archivo de respaldo .pqc-vault dañado o con codificación inválida');
+  }
 
   let sigValid = false;
   try {
-    sigValid =
-      verifyVaultDigest(mlDsaPk, canonicalSigInput, sig) ||
-      verifyVaultDigest(mlDsaPk, legacySigInput, sig);
+    if (backup.version === 2) {
+      const v2SigInput = utf8ToBytes(
+        canonicalJsonStringify({
+          format: backup.format,
+          version: 2,
+          exportedAt: backup.exportedAt,
+          saltBase64: backup.saltBase64,
+          kdf: backup.kdf,
+          mlDsaPk: backup.mlDsaPk,
+          encryptedVault: backup.encryptedVault,
+        }),
+      );
+      sigValid = verifyVaultDigest(mlDsaPk, v2SigInput, sig);
+    } else {
+      const signedObject = {
+        format: backup.format,
+        version: backup.version,
+        exportedAt: backup.exportedAt,
+        saltBase64: backup.saltBase64,
+        encryptedVault: backup.encryptedVault,
+      };
+      const canonicalSigInput = utf8ToBytes(canonicalJsonStringify(signedObject));
+      const legacySigInput = utf8ToBytes(
+        JSON.stringify({
+          ...signedObject,
+          encryptedVault: {
+            iv: backup.encryptedVault.iv,
+            ciphertext: backup.encryptedVault.ciphertext,
+          },
+        }),
+      );
+      sigValid =
+        verifyVaultDigest(mlDsaPk, canonicalSigInput, sig) ||
+        verifyVaultDigest(mlDsaPk, legacySigInput, sig);
+    }
   } catch {
     sigValid = false;
   }
@@ -714,7 +894,10 @@ export async function importEncryptedBackup(
       utf8ToBytes(CNSA2_CONSTANTS.HKDF_INFO_BACKUP_WRAP),
       CNSA2_CONSTANTS.AES_KEY_BYTES,
     );
-    const aad = `AEGIS-PQC|BACKUP|v1|${backup.saltBase64}|${backup.exportedAt}`;
+    const aad =
+      backup.version === 2
+        ? buildBackupAadV2(backup.saltBase64, backup.exportedAt, backup.kdf, backup.mlDsaPk)
+        : buildBackupAadV1(backup.saltBase64, backup.exportedAt);
     let vault: StoredVault;
     try {
       vault = await decryptJsonWithAes256Gcm<StoredVault>(
@@ -725,7 +908,13 @@ export async function importEncryptedBackup(
     } catch {
       throw new Error('Clave maestra incorrecta para descifrar el respaldo');
     }
-    if (!vault || typeof vault !== 'object' || !vault.header || !Array.isArray(vault.entries)) {
+    if (
+      !vault ||
+      typeof vault !== 'object' ||
+      Array.isArray(vault) ||
+      !isValidVaultHeaderStructure(vault.header) ||
+      !Array.isArray(vault.entries)
+    ) {
       throw new Error('Estructura interna de bóveda inválida en el respaldo');
     }
     if (vault.notes !== undefined && !Array.isArray(vault.notes)) {
@@ -735,6 +924,12 @@ export async function importEncryptedBackup(
       throw new Error('La llave pública ML-DSA-87 del respaldo no coincide con la bóveda interna');
     }
     validateKdfParams(vault.header.kdf);
+    if (
+      vault.header.kdf.saltBase64 !== backup.saltBase64 ||
+      canonicalJsonStringify(vault.header.kdf) !== canonicalJsonStringify(backup.kdf)
+    ) {
+      throw new Error('Los parámetros KDF del respaldo no coinciden con la bóveda interna');
+    }
     if (!verifyVaultIntegrity(vault)) {
       throw new Error('La bóveda interna del respaldo falló la verificación ML-DSA-87');
     }

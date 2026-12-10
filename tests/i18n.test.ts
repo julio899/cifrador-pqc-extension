@@ -92,12 +92,21 @@ describe('i18n · detección de idioma y catálogos JSON (es.json / en.json)', (
   it('interpola parámetros y traduce mensajes de error del Service Worker y criptografía', () => {
     expect(translate('en', 'app.navPortals', { count: 4 })).toBe('Portals (4)');
     expect(translate('es', 'app.navPortals', { count: 4 })).toBe('Portales (4)');
+    expect(translate('es', 'app.navNotes', { count: 2 })).toBe('Notas (2)');
+    expect(translate('en', 'app.navNotes', { count: 2 })).toBe('Notes (2)');
+
+    // No debe interpolar ni resolver propiedades de Object.prototype
+    expect(translate('es', 'app.navPortals', {})).toBe('Portales ({count})');
+    expect(translate('es', 'toString' as never)).toBe('toString');
 
     expect(translateSystemMessage('Bóveda bloqueada', 'en')).toBe('Vault locked');
     expect(translateSystemMessage('Bóveda bloqueada', 'es')).toBe('Bóveda bloqueada');
     expect(translateSystemMessage('Protocolo no soportado para credenciales: ftp:', 'en')).toBe(
       'Unsupported protocol for credentials: ftp:',
     );
+    expect(
+      translateSystemMessage('El archivo de respaldo excede el tamaño máximo permitido (16 MB)', 'en'),
+    ).toBe('Backup file exceeds maximum allowed size (16 MB)');
   });
 
   it('devuelve mensajes de portapapeles en el idioma activo', async () => {

@@ -8,6 +8,40 @@ import { canonicalizeOrigin } from '../../crypto/encoding.js';
 import { useI18n } from '../i18n-context.js';
 import { callRpc, copySecretWithAutoClear } from '../rpc-client.js';
 
+const EXPLICIT_DISALLOWED_SCHEME_RE =
+  /^(javascript|data|vbscript|file|blob|about|chrome|chrome-extension|moz-extension|mailto|tel):/i;
+
+function normalizeAndValidateLoginUrl(
+  rawInput: string,
+  fallbackOrigin: string,
+): { origin: string; loginUrl: string } {
+  const trimmed = rawInput.trim();
+  const candidate = trimmed || fallbackOrigin.trim();
+  if (!candidate || EXPLICIT_DISALLOWED_SCHEME_RE.test(candidate)) {
+    throw new Error('URL inválida');
+  }
+  const hasAnyScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(candidate);
+  const hasHttpScheme = /^https?:\/\//i.test(candidate);
+  if (hasAnyScheme && !hasHttpScheme) {
+    if (!/^[a-zA-Z0-9.-]+:\d{1,5}(?:[/?#].*)?$/.test(candidate)) {
+      throw new Error('URL inválida');
+    }
+  }
+  const withScheme = hasHttpScheme ? candidate : `https://${candidate}`;
+  const parsed = new URL(withScheme);
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('URL inválida');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('URL inválida');
+  }
+  const origin = canonicalizeOrigin(parsed.origin);
+  return {
+    origin,
+    loginUrl: trimmed ? parsed.toString() : origin,
+  };
+}
+
 export interface CredentialDraft {
   id?: string;
   portalName: string;
@@ -46,6 +80,7 @@ export function CredentialModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const savingRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -89,24 +124,26 @@ export function CredentialModal({
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (saving || savingRef.current) return;
     setError(null);
-    let canonicalOrigin: string;
+    let normalized: { origin: string; loginUrl: string };
     try {
-      canonicalOrigin = canonicalizeOrigin(loginUrl || initial.origin);
+      normalized = normalizeAndValidateLoginUrl(loginUrl, initial.origin);
     } catch {
       setError(t('credentialModal.errInvalidUrl'));
       return;
     }
 
+    savingRef.current = true;
     setSaving(true);
     try {
       await callRpc({
         type: 'CREDENTIAL_SAVE',
         payload: {
           id: initial.id,
-          portalName: portalName.trim() || new URL(canonicalOrigin).hostname,
-          origin: canonicalOrigin,
-          loginUrl: loginUrl.trim() || canonicalOrigin,
+          portalName: portalName.trim() || new URL(normalized.origin).hostname,
+          origin: normalized.origin,
+          loginUrl: normalized.loginUrl,
           username: username.trim(),
           password,
           notes: notes.trim() || undefined,
@@ -117,6 +154,7 @@ export function CredentialModal({
     } catch (err) {
       setError(formatError(err, 'credentialModal.errSaveFallback'));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }

@@ -48,9 +48,17 @@ if ('key' in manifest) {
 }
 
 const distFiles = collectFiles(distDir);
-const forbiddenInDist = distFiles.filter((f) => /\.(pem|crx)$/i.test(f));
+const forbiddenInDist = distFiles.filter(
+  (f) => /\.(pem|crx|map)$/i.test(f) || /(?:^|\/).*\.test\.[cm]?[jt]sx?$/i.test(f),
+);
 if (forbiddenInDist.length > 0) {
   throw new Error(`Se detectaron archivos prohibidos dentro de dist/: ${forbiddenInDist.join(', ')}`);
+}
+for (const htmlFile of distFiles.filter((f) => /\.html?$/i.test(f))) {
+  const html = readFileSync(resolve(distDir, htmlFile), 'utf8');
+  if (/<script\b(?![^>]*\bsrc\s*=)/i.test(html)) {
+    throw new Error(`Se detectó un <script> inline prohibido por CSP MV3 en dist/${htmlFile}`);
+  }
 }
 
 const outZipName = `aegis-pqc-${manifest.version}-cws.zip`;
@@ -75,7 +83,10 @@ const zipRes = spawnSync(
     '*.pem',
     '*.crx',
     '*.map',
-    '.DS_Store',
+    '*.test.*',
+    '*/.*/*',
+    '.*',
+    '*/.*',
   ],
   { cwd: distDir, encoding: 'utf8' },
 );
@@ -84,20 +95,36 @@ if (zipRes.error || zipRes.status !== 0) {
   throw new Error(`Error al crear ${outZipName}: ${zipRes.error?.message ?? zipRes.stderr}`);
 }
 
-const unzipRes = spawnSync('unzip', ['-l', outZipPath], { encoding: 'utf8' });
-if (unzipRes.error || unzipRes.status !== 0) {
-  throw new Error(`Error al inspeccionar ${outZipName}: ${unzipRes.error?.message ?? unzipRes.stderr}`);
+const unzipListRes = spawnSync('unzip', ['-Z1', outZipPath], { encoding: 'utf8' });
+if (unzipListRes.error || unzipListRes.status !== 0) {
+  throw new Error(
+    `Error al listar entradas de ${outZipName}: ${unzipListRes.error?.message ?? unzipListRes.stderr}`,
+  );
 }
 
-const archiveLines = unzipRes.stdout.split('\n');
-const hasRootManifest = archiveLines.some((line) => /\smanifest\.json$/.test(line) && !/dist\/manifest\.json/.test(line));
-if (!hasRootManifest) {
+const archiveEntries = unzipListRes.stdout
+  .split('\n')
+  .map((line) => line.trim())
+  .filter(Boolean);
+
+if (!archiveEntries.includes('manifest.json')) {
   throw new Error(`Validación fallida: manifest.json no está en la raíz de ${outZipName}.`);
 }
 
-const forbiddenInZip = archiveLines.filter((line) => /\.(pem|crx|jpe?g)\s*$/i.test(line));
+const isForbiddenArchiveEntry = (entry) =>
+  /\.(pem|crx|jpe?g|map)$/i.test(entry) ||
+  /(?:^|\/)\.[^/]+/.test(entry) ||
+  /(?:^|\/).*\.test\.[cm]?[jt]sx?$/i.test(entry) ||
+  /^tests\//i.test(entry);
+
+const forbiddenInZip = archiveEntries.filter(isForbiddenArchiveEntry);
 if (forbiddenInZip.length > 0) {
   throw new Error(`Validación fallida: archivos no deseados dentro del ZIP:\n${forbiddenInZip.join('\n')}`);
+}
+
+const unzipRes = spawnSync('unzip', ['-l', outZipPath], { encoding: 'utf8' });
+if (unzipRes.error || unzipRes.status !== 0) {
+  throw new Error(`Error al inspeccionar ${outZipName}: ${unzipRes.error?.message ?? unzipRes.stderr}`);
 }
 
 const zipSizeBytes = statSync(outZipPath).size;
